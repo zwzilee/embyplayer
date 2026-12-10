@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.YellowGoose.BaiPiao"
+    android:versionCode="357"
+    android:versionName="2.71.13-tv">
+
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+
+    <!-- Runs on both a phone and an Android TV box; no touchscreen on the latter. -->
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+
+    <queries>
+        <package android:name="is.xyz.mpv"/>
+        <package android:name="com.mxtech.videoplayer.ad"/>
+        <package android:name="com.mxtech.videoplayer.pro"/>
+        <package android:name="org.videolan.vlc"/>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:mimeType="video/*"/>
+        </intent>
+    </queries>
+
+    <application
+        android:name="com.yamada.embypocket.PocketApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
+        android:theme="@style/Theme.EmbyPocket"
+        android:usesCleartextTraffic="true"
+        android:allowBackup="true"
+        android:largeHeap="true"
+        android:extractNativeLibs="true"
+        android:supportsRtl="true">
+
+        <activity
+            android:name="com.yamada.embypocket.PlayerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.EmbyPocket.Player"
+            android:screenOrientation="landscape"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"
+            android:supportsPictureInPicture="true"
+            android:hardwareAccelerated="true"/>
+
+        <activity
+            android:name="com.yamada.embypocket.LibraryActivity"
+            android:exported="false"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"/>
+
+        <activity
+            android:name="com.yamada.embypocket.DetailActivity"
+            android:exported="false"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"/>
+
+        <activity
+            android:name="com.yamada.embypocket.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="bp-player" android:host="trakt" android:path="/callback"/>
+            </intent-filter>
+        </activity>
+
+        <activity android:name="com.yamada.embypocket.VaultActivity"
+            android:exported="false"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"/>
+
+        <activity android:name="com.yamada.embypocket.ServerIconsActivity"
+            android:exported="false" android:windowSoftInputMode="adjustResize"/>
+
+        <activity android:name="com.yamada.embypocket.VpnActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"/>
+
+        <activity android:name="com.yamada.embypocket.ModulesActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:label="采集模块"
+            android:configChanges="screenSize|uiMode|screenLayout|orientation|keyboardHidden|smallestScreenSize|density"/>
+
+        <service
+            android:name="com.yamada.embypocket.vpn.VpnServiceTv"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService"/>
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn"/>
+        </service>
+
+        <service
+            android:name="com.yamada.embypocket.ProxyService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"/>
+
+        <receiver
+            android:name="com.yamada.embypocket.vpn.BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+
+        <provider
+            android:name="com.yamada.embypocket.MiniFileProvider"
+            android:authorities="com.YellowGoose.BaiPiao.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+        </provider>
+        <service android:name="com.yamada.embypocket.KeepAliveJobs"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true"/>
+    </application>
+</manifest>

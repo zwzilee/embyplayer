@@ -1,0 +1,100 @@
+# 出厂隧道配置模板（不含任何真实凭据）
+# 复制为 default.yaml 并填入自己的节点，打包时会原样放进 APK assets/vpn/。
+# 用订阅的话不用改这个文件，App 内「网络加速」填订阅地址即可。
+
+# bp-config-ver: 2
+# BP PLAYER — 内置隧道出厂配置
+#
+# 内置的是订阅里的台湾节点（3 条，url-test 自动挑延迟最低的一条）。
+# 在「网络加速」页填了订阅地址之后，导入的配置会整体替换本文件
+# （只保留 mixed-port / external-controller / bind-address 三个运行时字段）。
+# 没有节点的旧版底座留在 default.direct.yaml，只是参考，不参与打包。
+
+mixed-port: 7895
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: false
+external-controller: 127.0.0.1:9095
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: "off"
+
+# tun 由系统的 VpnService 提供，内核这一侧不再接管设备
+tun:
+  enable: false
+
+dns:
+  enable: true
+  ipv6: false
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+
+proxies:
+  - name: "🇨🇳 台湾 01"
+    type: trojan
+    server: YOUR_SERVER_IP
+    port: 4003
+    password: "YOUR_TROJAN_PASSWORD"
+    sni: baidu.com
+    skip-cert-verify: true
+    udp: true
+    network: tcp
+  - name: "🇨🇳 台湾 02"
+    type: trojan
+    server: YOUR_SERVER_IP
+    port: 4004
+    password: "YOUR_TROJAN_PASSWORD"
+    sni: baidu.com
+    skip-cert-verify: true
+    udp: true
+    network: tcp
+  - name: "🇨🇳 台湾 03"
+    type: trojan
+    server: YOUR_SERVER_IP
+    port: 4027
+    password: "YOUR_TROJAN_PASSWORD"
+    sni: baidu.com
+    skip-cert-verify: true
+    udp: true
+    network: tcp
+
+proxy-groups:
+  - name: PROXY
+    type: url-test
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    tolerance: 50
+    lazy: false
+    proxies:
+      - "🇨🇳 台湾 01"
+      - "🇨🇳 台湾 02"
+      - "🇨🇳 台湾 03"
+  - name: 手动选择
+    type: select
+    proxies:
+      - PROXY
+      - "🇨🇳 台湾 01"
+      - "🇨🇳 台湾 02"
+      - "🇨🇳 台湾 03"
+      - DIRECT
+
+rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,lan,DIRECT
+  - MATCH,PROXY

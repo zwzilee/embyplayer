@@ -1,0 +1,177 @@
+private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f};
+
+    private View buildSpeedPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(4), dp(8), dp(4), dp(8));
+        pill.setBackground(Ui.round(0x59000000, dp(18)));
+
+        TextView plus = iconText("+");
+        plus.setTextSize(16);
+        plus.setContentDescription("加快");
+        plus.setOnClickListener(v -> bumpSpeed(1));
+        pill.addView(plus, new LinearLayout.LayoutParams(dp(38), dp(30)));
+
+        speedPillValue = new TextView(this);
+        speedPillValue.setText("1.0×");
+        speedPillValue.setTextColor(Color.WHITE);
+        speedPillValue.setTextSize(10.5f);
+        speedPillValue.setGravity(Gravity.CENTER);
+        UiStyle.role(speedPillValue, "player.caption");
+        pill.addView(speedPillValue, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView minus = iconText("−");
+        minus.setTextSize(16);
+        minus.setContentDescription("减慢");
+        minus.setOnClickListener(v -> bumpSpeed(-1));
+        pill.addView(minus, new LinearLayout.LayoutParams(dp(38), dp(30)));
+        return pill;
+    }
+
+    private void bumpSpeed(int dir) {
+        int at = 0;
+        for (int i = 0; i < SPEEDS.length; i++) if (Math.abs(SPEEDS[i] - speed) < 0.001f) at = i;
+        int next = Math.max(0, Math.min(SPEEDS.length - 1, at + dir));
+        speed = SPEEDS[next];
+        if (backend != null) backend.setSpeed(speed);
+        updateSpeedViews();
+        showChrome();
+    }
+
+    private void updateSpeedViews() {
+        String label = (speed == Math.round(speed) ? String.valueOf((int) speed) : String.valueOf(speed)) + "×";
+        if (btnSpeed != null) btnSpeed.setText(label);
+        if (speedPillValue != null) speedPillValue.setText(label);
+    }
+
+    /** Chapters + the next episode, taken from the item detail. */
+    private void loadContext() {
+        final String sid = serverId, iid = itemId;
+        if (sid == null || iid == null || iid.isEmpty()) return;
+        new Thread(() -> {
+            Server s = PocketApp.store().server(sid);
+            if (s == null) return;
+            JSONObject detail = null;
+            try {
+                JSONObject r = EmbyApi.itemDetail(s, iid);
+                detail = r == null ? null : r.optJSONObject("json");
+            } catch (Throwable ignored) {}
+            if (detail == null) return;
+
+            final List<float[]> starts = new ArrayList<>();
+            final List<String> names = new ArrayList<>();
+            long total = detail.optLong("RunTimeTicks", 0);
+            JSONArray chapters = detail.optJSONArray("Chapters");
+            if (chapters != null && total > 0) {
+                for (int i = 0; i < chapters.length(); i++) {
+                    JSONObject c = chapters.optJSONObject(i);
+                    if (c == null) continue;
+                    long start = c.optLong("StartPositionTicks", 0);
+                    starts.add(new float[]{(float) ((double) start / total)});
+                    names.add(c.optString("Name", ""));
+                }
+            }
+
+            String seasonId = detail.optString("ParentId", "");
+            int index = detail.optInt("IndexNumber", 0);
+            String nextId = "", nextTitle = "";
+            if (!seasonId.isEmpty() && index > 0) {
+                JSONObject resp = null;
+                try { resp = EmbyApi.children(s, seasonId, "Episode", 80); } catch (Throwable ignored) {}
+                JSONObject json = resp == null ? null : resp.optJSONObject("json");
+                JSONArray items = json == null ? null : json.optJSONArray("Items");
+                if (items != null) {
+                    for (int i = 0; i < items.length(); i++) {
+                        JSONObject it = items.optJSONObject(i);
+                        if (it == null) continue;
+                        if (it.optInt("IndexNumber", 0) == index + 1 && !it.optString("Id", "").isEmpty()) {
+                            nextId = it.optString("Id", "");
+                            nextTitle = it.optString("Name", "下一集");
+                            break;
+                        }
+                    }
+                }
+            }
+            final String fNext = nextId, fTitle = nextTitle;
+            ui.post(() -> {
+                chapterStarts.clear();
+                chapterNames.clear();
+                chapterStarts.addAll(starts);
+                chapterNames.addAll(names);
+                if (chapterBar != null) {
+                    List<Float> fractions = new ArrayList<>();
+                    for (float[] f : starts) fractions.add(f[0]);
+                    chapterBar.setChapters(fractions);
+                }
+                nextItemId = fNext;
+                nextItemTitle = fTitle;
+                if (nextChip != null) nextChip.setVisibility(fNext.isEmpty() ? View.GONE : View.VISIBLE);
+            });
+        }, "player-context").start();
+    }
+
+    private String chapterNameAt(long ms) {
+        if (chapterStarts.isEmpty()) return "";
+        long duration = effectiveDuration();
+        if (duration <= 0) return "";
+        float f = ms / (float) duration;
+        int best = -1;
+        for (int i = 0; i < chapterStarts.size(); i++) {
+            if (chapterStarts.get(i)[0] <= f) best = i;
+        }
+        return best < 0 || best >= chapterNames.size() ? "" : chapterNames.get(best);
+    }
+
+    private void playNext() {
+        if (nextItemId == null || nextItemId.isEmpty()) return;
+        Server s = PocketApp.store().server(serverId);
+        if (s == null) return;
+        Playback.start(this, s, nextItemId, nextItemTitle, 0);
+        finish();
+    }
+
+    private boolean autoNext() {
+        try { return prefs().getBoolean("auto_next", true); } catch (Throwable t) { return true; }
+    }
+
+    private void enterPip() {
+        if (Build.VERSION.SDK_INT < 26) { toast("系统不支持画中画"); return; }
+        try {
+            android.util.Rational ratio = videoW > 0 && videoH > 0
+                    ? new android.util.Rational(videoW, videoH)
+                    : new android.util.Rational(16, 9);
+            android.app.PictureInPictureParams params =
+                    new android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build();
+            enterPictureInPictureMode(params);
+        } catch (Throwable t) {
+            toast("画中画失败: " + t);
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        if (inPip) {
+            setChromeVisible(false);
+            subView.setVisibility(View.GONE);
+        } else {
+            subView.setVisibility(View.VISIBLE);
+            showChrome();
+        }
+    }
+
+    /** Double tap: left third rewinds 10s, right third forwards 10s, middle toggles play. */
+    private void doubleTap(float x, int width) {
+        if (width <= 0) return;
+        if (x < width * 0.4f) {
+            nudge(-10);
+            showHud("−10 秒", fmt(Math.max(0, backend == null ? 0 : backend.positionMs() - 10_000L)), 0f);
+        } else if (x > width * 0.6f) {
+            nudge(10);
+            showHud("+10 秒", fmt(backend == null ? 0 : backend.positionMs() + 10_000L), 0f);
+        } else {
+            togglePlay();
+        }
+        if (chromeVisible) ui.postDelayed(hideChrome, 1800);
+    }

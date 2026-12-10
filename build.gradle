@@ -1,0 +1,12 @@
+// BP PLAYER — Gradle 配置仅供参考，实际构建走 build-tv.ps1 / sync-build.cmd（aapt2 + javac + d8）。
+// 本文件不参与命令行构建。versionCode/versionName 由构建脚本参数注入 AndroidManifest.xml。
+android {
+    namespace "com.yamada.embypocket"
+    compileSdk 34
+    defaultConfig {
+        minSdk 26
+        targetSdk 34
+        versionCode 391
+        versionName "2.80.0"
+    }
+}

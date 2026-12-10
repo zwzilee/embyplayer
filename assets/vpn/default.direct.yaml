@@ -1,0 +1,64 @@
+# BP PLAYER — 内置隧道出厂配置
+#
+# 这张表只是「能跑」的底座：没有节点时整条链路仍然是直连，
+# 不会把人家的网络掐断。填了订阅地址之后，导入的配置会整体替换本文件
+# （只保留 mixed-port / external-controller / bind-address 三个运行时字段）。
+
+mixed-port: 7895
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: false
+external-controller: 127.0.0.1:9095
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: "off"
+global-client-fingerprint: chrome
+
+# tun 由系统的 VpnService 提供，内核这一侧不再接管设备
+tun:
+  enable: false
+
+dns:
+  enable: true
+  ipv6: false
+  listen: 127.0.0.1:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "localhost.ptlogin2.qq.com"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+  fallback:
+    - https://1.1.1.1/dns-query
+    - https://dns.google/dns-query
+  fallback-filter:
+    geoip: true
+    ipcidr:
+      - 240.0.0.0/4
+
+proxies: []
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - DIRECT
+  - name: 自动选择
+    type: url-test
+    url: http://www.gstatic.com/generate_204
+    interval: 300
+    proxies:
+      - DIRECT
+
+rules:
+  - GEOIP,LAN,DIRECT,no-resolve
+  - GEOIP,CN,DIRECT
+  - MATCH,PROXY

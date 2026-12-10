@@ -1,0 +1,20 @@
+out/
+*.apk
+*.aab
+*.jks
+*.keystore
+.gradle/
+build/
+.DS_Store
+
+# 第三方大二进制：打包前从上游下载后放到 lib/<abi>/，不入库
+#   mihomo     https://github.com/MetaCubeX/mihomo/releases
+#   tun2socks  https://github.com/xjasonlyu/tun2socks/releases
+#   hev        https://github.com/heiher/hev-socks5-tunnel/releases
+*.bak
+lib/*/libmihomo.so
+lib/*/libtun2socks.so
+lib/*/libhevtun.so
+
+# 含真实节点的出厂配置不进公开仓库，只留 default.example.yaml
+assets/vpn/default.yaml

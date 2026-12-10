@@ -1,0 +1,83 @@
+// Rounded optical glass, in padded RenderNode coordinates. `bleed` is used only
+// to find the shape; every content.eval() addresses the padded input, not the pill.
+uniform shader content;
+uniform float2 size;
+uniform float2 bleed;
+uniform float cornerRadius;
+uniform float bevelWidth;
+uniform float refractionAmount;
+uniform float transmissionSpread;
+uniform float dispersionMix;
+uniform float rimWidth;
+uniform float rimStrength;
+uniform float frostAlpha;
+uniform float density;
+uniform float saturation;
+// Intercepts: subtle body tint, then curved shoulder sheen.
+uniform float2 surfaceSheen;
+uniform float aaWidth;
+
+float safeSign(float v) { return v < 0.0 ? -1.0 : 1.0; }
+
+half4 main(float2 coordIn) {
+    float2 halfSize = size * 0.5;
+    float2 p = coordIn - bleed - halfSize;
+    float2 q = abs(p) - (halfSize - float2(cornerRadius));
+    float2 outside = max(q, 0.0);
+    float outsideLength = length(outside);
+    float sd = outsideLength + min(max(q.x, q.y), 0.0) - cornerRadius;
+    float inside = max(-sd, 0.0);
+    float2 normal;
+    if (outsideLength > 0.001) {
+        normal = sign(p) * outside / outsideLength;
+    } else if (q.x > q.y) {
+        normal = float2(safeSign(p.x), 0.0);
+    } else {
+        normal = float2(0.0, safeSign(p.y));
+    }
+
+    // Meniscus: draw nearby artwork IN from just outside the panel. Along a normal,
+    // the sampled inward depth is d - A*bend(d), monotone all the way to the clear
+    // centre. Bending in the opposite direction folds the backdrop at the inner lip.
+    float band = min(bevelWidth, cornerRadius);
+    float edge = band > 0.001 ? clamp(1.0 - inside / band, 0.0, 1.0) : 0.0;
+    float bend = edge * edge * (2.0 - edge);
+    float2 refracted = coordIn + normal * (refractionAmount * bend);
+
+    // Spend the old three taps on a clear centre and a softened curved shoulder.
+    // The aperture closes as we leave the edge; these are also the chroma taps,
+    // not a separate Gaussian effect or a whole-panel diffusion pass.
+    float2 aperture = normal * (transmissionSpread * edge);
+    half4 center = content.eval(refracted);
+    half4 nearTap = content.eval(refracted + aperture);
+    half4 farTap = content.eval(refracted - aperture);
+    half4 lens = mix(center, (nearTap + farTap) * 0.5, half(edge * (0.82 - 0.32 * edge)));
+    half3 chroma = half3(nearTap.r - farTap.r, 0.0, farTap.b - nearTap.b);
+    half3 rgb = lens.rgb + chroma * half(dispersionMix * edge);
+
+    // RenderNode captures can be transparent past the scene boundaries. Keep their
+    // premultiplied coverage instead of turning empty samples into a black seam.
+    half3 hi = half3(lens.a);
+    half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+    half3 base = clamp(mix(half3(luma), rgb, half(saturation)), half3(0.0), hi);
+    base = mix(base, half3(0.955, 0.975, 1.0) * lens.a, half(frostAlpha));
+
+    // Two reflections, a stronger upper-left key and a weaker opposite bounce.
+    // The shoulder slopes into the clean centre; only the hairline is pearly.
+    float light = dot(normal, float2(-0.43, -0.903));
+    float key = max(light, 0.0);
+    float bounce = max(-light, 0.0);
+    float facing = 0.12 + 0.62 * key * key + 0.44 * bounce * bounce;
+    float sheen = surfaceSheen.x + surfaceSheen.y * edge * facing;
+    base = mix(base, hi, half(sheen));
+    float rim = 1.0 - smoothstep(rimWidth * 0.16, rimWidth * 1.46, inside);
+    float inner = smoothstep(rimWidth, rimWidth * 2.1, inside)
+                * (1.0 - smoothstep(rimWidth * 2.1, rimWidth * 4.0, inside));
+    base *= half(1.0 - density - inner * bounce * 0.045 * rimStrength);
+    half rimAlpha = half(clamp(rim * facing * rimStrength, 0.0, 1.0));
+    half4 result = mix(half4(base, lens.a), half4(0.985, 0.994, 1.0, 1.0), rimAlpha);
+
+    // ClipPath still trims the shape. Optional pixel-width coverage has no derivatives.
+    float aa = aaWidth > 0.0 ? clamp(-sd / max(aaWidth, 0.0001) + 0.5, 0.0, 1.0) : 1.0;
+    return result * half(aa);
+}

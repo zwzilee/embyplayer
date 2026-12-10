@@ -1,0 +1,194 @@
+// Liquid material v2. Coordinates and all distances are screen pixels.
+// The input shader is a padded snapshot of a sibling view, not this surface.
+uniform shader backdrop;
+uniform float4 captureMap;
+uniform float4 shape;
+uniform float radius;
+uniform float pixelDensity;
+uniform float edgeWidth;
+uniform float refraction;
+uniform float dispersion;
+uniform float softness;
+uniform float opacity;
+uniform float rimStrength;
+uniform float shine;
+uniform float pressure;
+uniform float2 illumination; // normalized once per draw, not once per fragment
+uniform float selected;
+uniform float frost;       // 0 = optical glass, 1 = ground frost
+uniform float frostRadius; // diffusion footprint in px (density already applied)
+uniform float diffused;    // 1 = the input texture was pre-blurred by the caller
+layout(color) uniform half4 tint;
+layout(color) uniform half4 accent;
+
+float roundDistance(float2 p, float2 halfSize, float r) {
+    float2 q = abs(p) - halfSize + r;
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float2 contourNormal(float2 p, float2 halfSize, float r) {
+    float2 q = abs(p) - halfSize + r;
+    float2 v = max(q, float2(0.0));
+    float len = length(v);
+    if (len > 0.0001) return (v / len) * sign(p);
+    if (q.x > q.y) return float2(p.x < 0.0 ? -1.0 : 1.0, 0.0);
+    return float2(0.0, p.y < 0.0 ? -1.0 : 1.0);
+}
+
+half4 scene(float2 p) {
+    return backdrop.eval((p + captureMap.zw) * captureMap.xy);
+}
+
+half3 transmission(float2 p, float spread) {
+    if (spread <= 0.001) return scene(p).rgb;
+    // Four bilinear taps with the SAME x/y variance as the old five-tap cross:
+    // old centre .5 + four axial .125 => variance = spread^2/4 per axis.
+    // Four diagonal .25 at +/-spread/2 retain that footprint, with one less eval.
+    // Higher moments differ slightly; this is transmission softness, not heavy frost.
+    float d = spread * 0.5;
+    half3 c = scene(p + float2(d, d)).rgb;
+    c += scene(p + float2(-d, d)).rgb;
+    c += scene(p + float2(d, -d)).rgb;
+    c += scene(p - float2(d, d)).rgb;
+    return c * 0.25;
+}
+
+// Frost scatters every wavelength alike, so colour washes toward its own luminance and
+// picks up a cold cast. Stay partial: full desaturation reads as grey plastic.
+half3 desaturate(half3 c) {
+    float luma = dot(float3(c), float3(0.2126, 0.7152, 0.0722));
+    c = mix(c, half3(half(luma)), half(0.32));
+    c = mix(c, half3(half(luma * 1.03), half(luma * 1.01), half(luma * 1.07)), half(0.40));
+    return c;
+}
+
+// Frost: a wide, weighted aperture instead of the thin optical spread.
+//
+// Two earlier attempts and why they failed, so nobody re-tries them:
+//  - 9 taps on two fixed rings -> concentric ghosts of any hard edge (a subtitle line,
+//    a bright window). A fixed radius stamps a rim wherever it crosses an edge.
+//  - 16 taps on a golden-angle spiral -> still ringed, because a finite tap count
+//    QUANTIZES the edge: a pixel on the boundary can only score 0/16, 1/16, 2/16...
+//    and those steps are the arcs you see. Adding a window function does not help;
+//    the error is in the tap count, not in the weights.
+// The cure is to break the quantisation: more taps AND a per-pixel rotation of the
+// whole spiral. Neighbouring pixels then land at different fractions, so the step
+// pattern dissolves into fine dither that the eye reads as smooth diffusion.
+half3 frosted(float2 p, float spread) {
+    float r = max(spread, 1.0);
+    // Per-pixel rotation from a cheap hash of the pixel centre. 2*pi*fract(...) keeps it
+    // in range; the golden step makes adjacent pixels maximally different.
+    float jitter = 6.2831853 * fract(sin(dot(floor(p), float2(12.9898, 78.233))) * 43758.5453);
+    half3 c = half3(0.0);
+    float wsum = 0.0;
+    for (int i = 0; i < 24; i++) {
+        float fi = float(i) + 0.5;
+        float rr = sqrt(fi / 24.0);
+        float theta = fi * 2.39996323 + jitter;
+        float2 o = float2(cos(theta), sin(theta)) * (rr * r);
+        // Centre-weighted so the aperture has a soft shoulder instead of a disc rim.
+        float w = 1.0 - rr * rr * 0.75;
+        c += scene(p + o).rgb * half(w);
+        wsum += w;
+    }
+    return desaturate(c / half(wsum));
+}
+
+half4 main(float2 p) {
+    float2 halfSize = shape.zw * 0.5;
+    float2 local = p - (shape.xy + halfSize);
+    float r = clamp(radius, 0.0, min(halfSize.x, halfSize.y));
+    float sd = roundDistance(local, halfSize, r);
+    float coverage = 1.0 - smoothstep(-0.7, 0.7, sd);
+    float density = max(pixelDensity, 0.5);
+    half shadowAlpha = half(0.0);
+    // Outer shadow belongs to the View's rounded outline, outside its clip bounds.
+    // Only the independent selection lens has a shader shadow. Its finite SDF tail
+    // reaches EXACT zero before the rectangular draw/cache boundary (no dark shelf).
+    if (selected > 0.5 && sd > -0.5) {
+        float shadowDistance = max(roundDistance(local - float2(0.0, 2.2 * density), halfSize, r), 0.0);
+        float tail = 1.0 - smoothstep(8.0 * density, 12.0 * density, shadowDistance);
+        shadowAlpha = half(smoothstep(-0.5, 0.9, sd)
+            * exp(-shadowDistance / (2.4 * density)) * tail
+            * 0.10 * clamp(opacity, 0.0, 1.0));
+    }
+    if (coverage <= 0.0) return half4(half3(0.0), shadowAlpha);
+
+    float2 n = contourNormal(local, halfSize, r);
+    float depth = max(-sd, 0.0);
+    float band = max(edgeWidth, 1.0);
+    float t = clamp(depth / band, 0.0, 1.0);
+    float rimProfile = (1.0 - t) * (1.0 - t);
+    float push = refraction * band * 0.85 * rimProfile;
+    float2 tinyMagnification = -local * 0.008 * (1.0 - rimProfile);
+    half3 rgb;
+    if (frost > 0.5) {
+        // Frost is isotropic: no meniscus displacement, no spectral split, no
+        // magnifying centre. The wide aperture already carries the silhouette, and
+        // bending it further just smears the content behind into mush.
+        if (diffused > 0.5) {
+            // The caller already blurred this texture on a worker thread (the player drawer
+            // captures a live video frame 30 times a second). One tap plus the colour
+            // treatment keeps the per-fragment cost near zero, which is the only way the
+            // backdrop can refresh at video rate on a phone GPU.
+            rgb = desaturate(scene(p).rgb);
+        } else {
+            // frostRadius already carries the density scale from the Java side (px);
+            // multiplying again would double it and smear the panel into a flat wash.
+            rgb = frosted(p, max(frostRadius, 1.0));
+        }
+    } else {
+        float2 lookup = p + n * push + tinyMagnification;
+        float spread = softness * (0.30 + 0.70 * rimProfile);
+        rgb = transmission(lookup, spread);
+
+        // Extra red/blue samples are useful only on the meniscus, and only if enabled.
+        // The old path sampled twice even with zero dispersion and throughout the centre.
+        if (dispersion > 0.0 && rimProfile > 0.0001) {
+            float split = dispersion * pixelDensity * rimProfile;
+            half rr = scene(lookup + n * split).r;
+            half bb = scene(lookup - n * split).b;
+            rgb = mix(rgb, half3(rr, rgb.g, bb), half(rimProfile * 0.65));
+        }
+    }
+
+    float facingBase = max(dot(n, illumination), 0.0);
+    float facing2 = facingBase * facingBase;
+    float facing = facing2 * facing2;
+    float oppositeBase = max(dot(n, -illumination), 0.0);
+    float opposite2 = oppositeBase * oppositeBase;
+    float opposite = opposite2 * opposite2 * opposite2;
+    float lip = 1.0 - smoothstep(0.0, density * 0.95, depth);
+    float ridgeCoordinate = (depth - density * 1.65) / max(density * 0.72, 0.5);
+    float innerLip = exp(-ridgeCoordinate * ridgeCoordinate);
+    float fresnel = rimProfile * rimProfile;
+
+    float tintAmount = clamp(float(tint.a) * (0.60 + 0.45 * fresnel), 0.0, 0.35);
+    // Frost carries its milk in the material, not in the theme: a 6% tint would leave the
+    // panel looking like blurred video rather than a frosted surface.
+    if (frost > 0.5) rgb = mix(rgb, half3(0.88, 0.91, 0.96), half(0.17));
+    rgb = mix(rgb, tint.rgb, half(tintAmount));
+    if (selected > 0.5) rgb = mix(rgb, accent.rgb, half(0.025 + pressure * 0.012));
+
+    // Matte bodies scatter rather than mirror: the frost branch keeps a faint edge
+    // definition but drops the specular sheen and the inner dark lip that make glass read
+    // as a lens. Without this the diffusion is there but the surface still looks polished.
+    float matte = frost > 0.5 ? 0.30 : 1.0;
+    float reflectance = rimStrength * lip * (0.13 + 0.48 * facing + 0.22 * opposite) * matte;
+    reflectance += rimStrength * fresnel * facing * 0.055 * matte;
+    rgb = mix(rgb, half3(1.0), half(clamp(reflectance, 0.0, 0.70)));
+    rgb *= half(1.0 - innerLip * rimStrength * (0.055 + opposite * 0.11) * matte);
+
+    if (shine > 0.0 && frost < 0.5) {
+        float2 uv = local / max(halfSize, float2(1.0));
+        float lobe = exp(-((uv.x + 0.32) * (uv.x + 0.32) * 1.8
+                         + (uv.y + 0.75) * (uv.y + 0.75) * 7.0));
+        rgb = mix(rgb, half3(1.0), half(shine * lobe * (0.025 + pressure * 0.045)));
+    }
+    float luminance = dot(float3(rgb), float3(0.2126, 0.7152, 0.0722));
+    rgb += half3(0.012 * (1.0 - luminance));
+
+    half a = half(coverage * clamp(opacity, 0.0, 1.0));
+    half combinedAlpha = a + shadowAlpha * (half(1.0) - a);
+    return half4(clamp(rgb, half3(0.0), half3(1.0)) * a, combinedAlpha);
+}
