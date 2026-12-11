@@ -1,0 +1,530 @@
+/* ------------------------------------------------------------- chrome/ui */
+
+    private FlipClockView clock;
+    private TextView durationView, captionView, hudTitle, hudValue, lockChip;
+    private View gestureLayer, hudBox, leftRail, hudBarFill;
+    private boolean locked;
+    private int holdStep;
+    private long seekBasePos, seekTargetPos;
+    private boolean seeking;
+    private float touchDownX, touchDownY;
+    private float gestureBrightness;
+    private int gestureVolume;
+
+    private final PlayerGestures gestures = new PlayerGestures(28);
+
+    private void buildUi() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        UiStyle.role(root, "player");
+
+        videoBox = new FrameLayout(this);
+        root.addView(videoBox, new FrameLayout.LayoutParams(-1, -1));
+
+        // Gesture surface sits right on the video; chrome goes above it.
+        gestureLayer = new View(this);
+        root.addView(gestureLayer, new FrameLayout.LayoutParams(-1, -1));
+        gestureLayer.setOnTouchListener(this::onGestureTouch);
+
+        subView = new TextView(this);
+        subView.setTextColor(Theme.get().style.subtitleText);
+        subView.setTextSize(Theme.get().style.subtitleSize);
+        subView.setBackgroundColor(Theme.get().style.subtitleBackground);
+        subView.setGravity(Gravity.CENTER);
+        subView.setShadowLayer(6f, 0, 2, Color.BLACK);
+        subView.setPadding(dp(24), 0, dp(24), 0);
+        UiStyle.role(subView, "player.subtitle");
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        sp.bottomMargin = Ui.dp(this, Theme.get().style.subtitleBottom);
+        root.addView(subView, sp);
+
+        buffering = new ProgressBar(this);
+        root.addView(buffering, new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.CENTER));
+
+        hudBox = buildHud();
+        root.addView(hudBox, new FrameLayout.LayoutParams(dp(196), -2, Gravity.CENTER));
+
+        chromeTop = buildTopBar();
+        root.addView(chromeTop, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        leftRail = buildLeftRail();
+        FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(
+                -2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        llp.leftMargin = dp(12);
+        root.addView(leftRail, llp);
+
+        chromeBottom = buildBottomBar();
+        root.addView(chromeBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+        lockChip = new TextView(this);
+        lockChip.setText("🔓");
+        lockChip.setTextSize(15);
+        lockChip.setGravity(Gravity.CENTER);
+        lockChip.setPadding(dp(9), dp(7), dp(9), dp(7));
+        lockChip.setBackground(Ui.round(0x66000000, dp(22)));
+        lockChip.setVisibility(View.GONE);
+        lockChip.setOnClickListener(v -> setLocked(false));
+        FrameLayout.LayoutParams lc = new FrameLayout.LayoutParams(
+                -2, -2, Gravity.START | Gravity.CENTER_VERTICAL);
+        lc.leftMargin = dp(12);
+        root.addView(lockChip, lc);
+
+        setContentView(root);
+        UiStyle.applyTree(root, "player");
+        ui.postDelayed(hideChrome, 4000);
+    }
+
+    private View buildHud() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        box.setBackground(Ui.round(0x7A000000, dp(14)));
+        box.setVisibility(View.GONE);
+
+        hudTitle = new TextView(this);
+        hudTitle.setTextColor(0xFFB9C0C8);
+        hudTitle.setTextSize(11);
+        hudTitle.setGravity(Gravity.CENTER);
+        box.addView(hudTitle);
+
+        hudValue = new TextView(this);
+        hudValue.setTextColor(Color.WHITE);
+        hudValue.setTextSize(17);
+        hudValue.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        hudValue.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(-2, -2);
+        vp.topMargin = dp(3);
+        box.addView(hudValue, vp);
+
+        FrameLayout track = new FrameLayout(this);
+        track.setBackgroundColor(0x33FFFFFF);
+        hudBarFill = new View(this);
+        hudBarFill.setBackgroundColor(Ui.ACCENT);
+        track.addView(hudBarFill, new FrameLayout.LayoutParams(0, -1));
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, dp(3));
+        tp.topMargin = dp(9);
+        box.addView(track, tp);
+        return box;
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), dp(10), dp(8), dp(24));
+        bar.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xB3000000, 0x00000000}));
+        UiStyle.role(bar, "player.chrome");
+
+        TextView back = iconText("‹");
+        back.setTextSize(30);
+        back.setOnClickListener(v -> finish());
+        bar.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titleView = new TextView(this);
+        titleView.setTextColor(Color.WHITE);
+        titleView.setTextSize(16);
+        titleView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setShadowLayer(dp(6), 0, dp(1), 0xCC000000);
+        UiStyle.role(titleView, "title");
+        titleView.setText(title == null ? "" : title);
+        infoView = new TextView(this);
+        infoView.setTextColor(0xFFB6BCC4);
+        infoView.setTextSize(10);
+        infoView.setSingleLine(true);
+        infoView.setShadowLayer(dp(4), 0, dp(1), 0xAA000000);
+        UiStyle.role(infoView, "caption");
+        titles.addView(titleView);
+        titles.addView(infoView);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+        tlp.leftMargin = dp(4);
+        bar.addView(titles, tlp);
+
+        badgeView = iconText("");
+        badgeView.setTextSize(10);
+        UiStyle.role(badgeView, "caption");
+        badgeView.setTextColor(0xFF7FE0AE);
+        bar.addView(badgeView, new LinearLayout.LayoutParams(-2, dp(30)));
+
+        TextView fit = iconText("⛶");
+        fit.setTextSize(17);
+        fit.setContentDescription("旋转画面");
+        fit.setOnClickListener(v -> rotate());
+        bar.addView(fit, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        TextView menu = iconText("⋮");
+        menu.setTextSize(20);
+        menu.setContentDescription("更多");
+        menu.setOnClickListener(v -> showMenu());
+        bar.addView(menu, new LinearLayout.LayoutParams(dp(36), dp(40)));
+        return bar;
+    }
+
+    private View buildLeftRail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setGravity(Gravity.CENTER);
+
+        TextView shot = railButton("📷");
+        shot.setContentDescription("截图");
+        shot.setOnClickListener(v -> captureFrame());
+        rail.addView(shot, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        TextView lock = railButton("🔒");
+        lock.setContentDescription("锁定控制");
+        lock.setOnClickListener(v -> setLocked(true));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lp.topMargin = dp(16);
+        rail.addView(lock, lp);
+        return rail;
+    }
+
+    private TextView railButton(String glyph) {
+        TextView v = new TextView(this);
+        v.setText(glyph);
+        v.setTextSize(15);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(Ui.round(0x59000000, dp(20)));
+        v.setClickable(true);
+        v.setFocusable(true);
+        UiStyle.role(v, "player.glyph");
+        return v;
+    }
+
+    private View buildBottomBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(dp(16), dp(28), dp(16), dp(14));
+        bar.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{0xCC000000, 0x00000000}));
+        UiStyle.role(bar, "player.chrome");
+
+        captionView = new TextView(this);
+        captionView.setTextColor(Color.WHITE);
+        captionView.setTextSize(13.5f);
+        captionView.setSingleLine(true);
+        captionView.setEllipsize(TextUtils.TruncateAt.END);
+        captionView.setText(title == null ? "" : title);
+        captionView.setShadowLayer(dp(5), 0, dp(1), 0xAA000000);
+        UiStyle.role(captionView, "player.caption");
+        bar.addView(captionView);
+
+        LinearLayout seekRow = new LinearLayout(this);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(-1, -2);
+        srp.topMargin = dp(7);
+        bar.addView(seekRow, srp);
+
+        clock = new FlipClockView(this);
+        clock.setTextSize(12f);
+        clock.setTextColor(Color.WHITE);
+        clock.setText("00:00");
+        seekRow.addView(clock, new LinearLayout.LayoutParams(-2, -2));
+
+        durationView = new TextView(this);
+        durationView.setTextColor(0xFFB6BCC4);
+        durationView.setTextSize(11);
+        durationView.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
+        durationView.setText(" / 00:00");
+        UiStyle.role(durationView, "player.caption");
+        seekRow.addView(durationView, new LinearLayout.LayoutParams(-2, -2));
+
+        seek = new SeekBar(this);
+        UiStyle.role(seek, "slider");
+        seek.setMax(1000);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (!fromUser) return;
+                long d = effectiveDuration();
+                if (d > 0) clock.setText(fmt(d * p / 1000));
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {
+                dragging = true;
+                ui.removeCallbacks(hideChrome);
+            }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                dragging = false;
+                long d = effectiveDuration();
+                if (d > 0 && backend != null) backend.seekTo(d * sb.getProgress() / 1000);
+                ui.postDelayed(hideChrome, 3500);
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, -2, 1f);
+        slp.setMargins(dp(8), 0, dp(4), 0);
+        seekRow.addView(seek, slp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.topMargin = dp(3);
+        bar.addView(row, rlp);
+
+        TextView prev = iconText("⏪");
+        prev.setTextSize(17);
+        prev.setContentDescription("后退 10 秒");
+        prev.setOnClickListener(v -> nudge(-10));
+        row.addView(prev, new LinearLayout.LayoutParams(dp(46), dp(40)));
+
+        btnPlay = iconText("❚❚");
+        btnPlay.setTextSize(20);
+        btnPlay.setContentDescription("播放 / 暂停");
+        btnPlay.setOnClickListener(v -> togglePlay());
+        row.addView(btnPlay, new LinearLayout.LayoutParams(dp(54), dp(40)));
+
+        TextView next = iconText("⏩");
+        next.setTextSize(17);
+        next.setContentDescription("前进 10 秒");
+        next.setOnClickListener(v -> nudge(10));
+        row.addView(next, new LinearLayout.LayoutParams(dp(46), dp(40)));
+
+        View spacer = new View(this);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        btnSub = chip("字幕");
+        btnSub.setOnClickListener(v -> pickSubtitle());
+        row.addView(btnSub, chipParams());
+
+        btnAudio = chip("音轨");
+        btnAudio.setOnClickListener(v -> pickAudio());
+        row.addView(btnAudio, chipParams());
+
+        btnSpeed = chip("1.0×");
+        btnSpeed.setOnClickListener(v -> pickSpeed());
+        row.addView(btnSpeed, chipParams());
+
+        btnCore = chip(coreLabel());
+        btnCore.setTextColor(0xFF7FE0AE);
+        btnCore.setOnClickListener(v -> switchCoreDialog());
+        row.addView(btnCore, chipParams());
+        return bar;
+    }
+
+    private TextView chip(String label) {
+        TextView v = new TextView(this);
+        v.setText(label);
+        v.setTextColor(Color.WHITE);
+        v.setTextSize(11.5f);
+        v.setGravity(Gravity.CENTER);
+        v.setPadding(dp(9), dp(6), dp(9), dp(6));
+        v.setBackground(Ui.round(0x40000000, dp(14)));
+        v.setClickable(true);
+        v.setFocusable(true);
+        UiStyle.role(v, "player.glyph");
+        return v;
+    }
+
+    private LinearLayout.LayoutParams chipParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMargins(dp(4), 0, 0, 0);
+        return p;
+    }
+
+    private void showMenu() {
+        String[] items = {"播放信息", "切换内核（当前 " + coreLabel() + "）", "旋转画面", "回到开头"};
+        new AlertDialog.Builder(this).setTitle("播放选项").setItems(items, (d, w) -> {
+            switch (w) {
+                case 0: showInfo(); break;
+                case 1: switchCoreDialog(); break;
+                case 2: rotate(); break;
+                default:
+                    if (backend != null) backend.seekTo(0);
+                    showChrome();
+                    break;
+            }
+        }).show();
+    }
+
+    /* --------------------------------------------------------------- gestures */
+
+    private final Runnable holdStart = () -> {
+        if (!gestures.longPress()) return;
+        holdStep = 0;
+        hudValue.setText(fmt(backend == null ? 0 : backend.positionMs()));
+        showHud(gestures.mode() == PlayerGestures.HOLD_BACK ? "快退" : "快进", hudValue.getText().toString(), 0f);
+        ui.post(holdTick);
+    };
+
+    private final Runnable holdTick = () -> {
+        if (backend == null) return;
+        int mode = gestures.mode();
+        if (mode != PlayerGestures.HOLD_BACK && mode != PlayerGestures.HOLD_FORWARD) return;
+        holdStep = Math.min(9, holdStep + 1);
+        long step = 6_000L + holdStep * 1_500L;
+        long duration = effectiveDuration();
+        long pos = backend.positionMs();
+        long target = mode == PlayerGestures.HOLD_BACK ? pos - step : pos + step;
+        if (duration > 0) target = Math.max(0, Math.min(duration, target));
+        else target = Math.max(0, target);
+        backend.seekTo(target);
+        showHud(mode == PlayerGestures.HOLD_BACK ? "快退" : "快进", fmt(target),
+                duration > 0 ? target / (float) duration : 0f);
+        ui.postDelayed(holdTick, 220);
+    };
+
+    private boolean onGestureTouch(View v, MotionEvent e) {
+        int width = v.getWidth(), height = v.getHeight();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (locked) {
+                    lockChip.setVisibility(View.VISIBLE);
+                    return true;
+                }
+                touchDownX = e.getX();
+                touchDownY = e.getY();
+                gestures.begin(e.getX(), e.getY(), width);
+                seeking = false;
+                seekBasePos = backend == null ? 0L : backend.positionMs();
+                seekTargetPos = seekBasePos;
+                gestureBrightness = currentBrightness();
+                gestureVolume = audioStreamVolume();
+                ui.removeCallbacks(holdStart);
+                ui.removeCallbacks(hideChrome);
+                ui.postDelayed(holdStart, 420);
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                int mode = gestures.move(e.getX(), e.getY(), width, height);
+                ui.removeCallbacks(holdStart);
+                if (mode == PlayerGestures.SEEK) {
+                    long duration = effectiveDuration();
+                    long delta = PlayerGestures.seekDelta(e.getX() - touchDownX, width, duration);
+                    long target = seekBasePos + delta;
+                    if (duration > 0) target = Math.max(0, Math.min(duration, target));
+                    else target = Math.max(0, target);
+                    seekTargetPos = target;
+                    seeking = true;
+                    String sign = delta >= 0 ? "+" : "−";
+                    showHud("进度  " + sign + fmt(Math.abs(delta)), fmt(target),
+                            duration > 0 ? target / (float) duration : 0f);
+                } else if (mode == PlayerGestures.BRIGHTNESS) {
+                    float f = PlayerGestures.fraction(e.getY() - touchDownY, height);
+                    float target = Math.max(0.02f, Math.min(1f, gestureBrightness + f * 1.5f));
+                    setBrightness(target);
+                    showHud("亮度", PlayerGestures.clampPercent(target) + "%", target);
+                } else if (mode == PlayerGestures.VOLUME) {
+                    float f = PlayerGestures.fraction(e.getY() - touchDownY, height);
+                    int max = Math.max(1, audioStream().getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    int target = Math.round(Math.max(0, Math.min(max, gestureVolume + f * max * 1.5f)));
+                    audioStream().setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                    showHud("音量", PlayerGestures.clampPercent(target / (float) max) + "%",
+                            target / (float) max);
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                ui.removeCallbacks(holdStart);
+                ui.removeCallbacks(holdTick);
+                int mode = gestures.mode();
+                boolean moved = gestures.moved();
+                if (mode == PlayerGestures.SEEK && seeking && backend != null) backend.seekTo(seekTargetPos);
+                gestures.cancel();
+                seeking = false;
+                hideHudSoon();
+                if (!moved && mode == PlayerGestures.NONE
+                        && (e.getEventTime() - e.getDownTime()) < 280) {
+                    toggleChrome();
+                } else if (chromeVisible) {
+                    ui.postDelayed(hideChrome, 2600);
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private void showHud(String title, String value, float level) {
+        ui.removeCallbacks(hideHud);
+        hudTitle.setText(title);
+        hudValue.setText(value);
+        hudBox.setVisibility(View.VISIBLE);
+        float f = Math.max(0f, Math.min(1f, level));
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) hudBarFill.getLayoutParams();
+        p.width = Math.round(hudBarFill.getParent() == null ? 0
+                : ((View) hudBarFill.getParent()).getWidth() * f);
+        hudBarFill.setLayoutParams(p);
+        if (level <= 0f && "进度".equals(title.substring(0, Math.min(2, title.length())))) {
+            // keep the bar neutral for hold gestures, refreshed on the next tick
+        }
+    }
+
+    private void hideHudSoon() {
+        ui.removeCallbacks(hideHud);
+        ui.postDelayed(hideHud, 600);
+    }
+
+    private final Runnable hideHud = () -> hudBox.setVisibility(View.GONE);
+
+    private AudioManager audioStream() {
+        return (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    private int audioStreamVolume() {
+        try { return audioStream().getStreamVolume(AudioManager.STREAM_MUSIC); } catch (Throwable t) { return 0; }
+    }
+
+    private float currentBrightness() {
+        try {
+            float b = getWindow().getAttributes().screenBrightness;
+            if (b >= 0f && b <= 1f) return b;
+            int sys = android.provider.Settings.System.getInt(getContentResolver(),
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+            return Math.max(0.02f, Math.min(1f, sys / 255f));
+        } catch (Throwable t) {
+            return 0.5f;
+        }
+    }
+
+    private void setBrightness(float value) {
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = Math.max(0.02f, Math.min(1f, value));
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {}
+    }
+
+    private void setLocked(boolean on) {
+        locked = on;
+        if (on) {
+            setChromeVisible(false);
+            lockChip.setVisibility(View.VISIBLE);
+        } else {
+            lockChip.setVisibility(View.GONE);
+            showChrome();
+        }
+    }
+
+    /** Grab the current frame into Pictures/EmbyPocket (API 26+). */
+    private void captureFrame() {
+        if (Build.VERSION.SDK_INT < 26) { toast("系统版本太低，无法截图"); return; }
+        try {
+            final android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    root.getWidth(), root.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+            android.view.PixelCopy.request(getWindow(), bmp, result -> {
+                if (result != android.view.PixelCopy.SUCCESS) { toast("截图失败"); return; }
+                try {
+                    java.io.File dir = new java.io.File(getExternalFilesDir(null), "shots");
+                    if (!dir.exists()) dir.mkdirs();
+                    java.io.File out = new java.io.File(dir,
+                            "shot-" + System.currentTimeMillis() + ".png");
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+                    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
+                    fos.close();
+                    toast("已保存 " + out.getName());
+                } catch (Throwable t) {
+                    toast("保存失败: " + t);
+                }
+            }, new android.os.Handler(Looper.getMainLooper()));
+        } catch (Throwable t) {
+            toast("截图失败: " + t);
+        }
+    }

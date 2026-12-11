@@ -1,0 +1,3 @@
+package com.yamada.embypocket;
+import android.view.*;import android.widget.*;import android.graphics.Color;
+final class LumenPreview{static int mix(int a,int b,float p){return Color.rgb(Math.round(Color.red(a)*(1-p)+Color.red(b)*p),Math.round(Color.green(a)*(1-p)+Color.green(b)*p),Math.round(Color.blue(a)*(1-p)+Color.blue(b)*p));}static void recolor(View v,int c){if(v instanceof TextView)((TextView)v).setTextColor(c);else if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)recolor(g.getChildAt(i),c);}}static void apply(SettingsPage page,MainActivity a,float p){int bg=mix(0xff151517,0xffe9e7e3,p),ink=mix(0xfff0f4ff,0xff23232c,p);page.setBackgroundColor(bg);recolor(page,ink);a.compactPreview(bg,p);}}
