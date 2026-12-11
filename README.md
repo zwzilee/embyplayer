@@ -12,17 +12,24 @@ Emby 播放客户端的 Android TV / 电视盒子适配版。纯 Java（无 Kotl
 | --- | --- | --- | --- | --- |
 | `BP-PLAYER-<版本>-arm64.apk` | ARM64（arm64-v8a） | ≈59 MB | ExoPlayer + libmpv | 主流电视盒子、智能电视、电视棒 |
 | `BP-PLAYER-<版本>-arm32.apk` | ARM32（armeabi-v7a） | ≈40 MB | ExoPlayer | 老款 32 位盒子 |
+| `BP-PLAYER-<版本>-legacy.apk` | ARM32（arm32） | ≈40 MB | 系统 MediaPlayer | **Android 4.0+** 老电视 / 机顶盒 |
 
 ### 系统要求
 
-- **最低 Android 8.0（API 26）**，targetSdk 34
+| 包 | 最低系统 | 播放内核 |
+| --- | --- | --- |
+| arm64 / arm32 | **Android 8.0（API 26）**，targetSdk 34 | ExoPlayer（arm64 另有 libmpv） |
+| legacy | **Android 4.0（API 14）**，targetSdk 34 | 系统 `MediaPlayer` |
+
 - 需要能装第三方 APK（电视上打开「未知来源」）
 - 遥控器操作；不支持触屏机型的手势那套
 
-两个包的区别只有原生库：
+arm64 / arm32 两个包的区别只有原生库：
 
 - **ARM64 包**带 `libmpv` + FFmpeg，播放中可切 ExoPlayer / libmpv 双内核，支持杜比视界 P5 修正、软件解码等；
 - **ARM32 包不含 `libmpv`**（32 位那组原生库没有编译产物），播放固定走 ExoPlayer，其余功能一致。
+
+legacy 包是另一套源码树（`src-legacy/`）：把播放层整个换成系统 `MediaPlayer`，并去掉了 media3 / YouTube 预告片的依赖，所以它能跑在 API 14 上。
 
 ---
 
@@ -84,7 +91,12 @@ KS=keystore/my.jks KS_PASS=你的密码 KS_ALIAS=mykey \
 ANDROID_HOME=/path/to/android-sdk \
 KS=keystore/my.jks KS_PASS=你的密码 KS_ALIAS=mykey \
 ABI=armeabi-v7a ./build.sh
+
+# 4. 构建 Android 4.0+ legacy 包（Windows，无 Gradle）
+.\build-tv.ps1 -Legacy -Abi armeabi-v7a -VName 2.93.7-legacy -VCode 437
 ```
+
+legacy 包编译 `src-legacy/`、`--min-sdk-version 14`、`--min-api 14`，并且不从 `libs/` 里带 media3（4.x 加载不了它，也省得撑爆单 dex）。
 
 产物：`out/BP-PLAYER-<版本>.apk`
 
@@ -106,6 +118,7 @@ src/com/yamada/embypocket/
   DetailActivity.java    详情页：hero、资源、演员阵容、More like、预选版本/音轨
   PlayerActivity.java    播放器：OSD、遥控器焦点链、内核切换、版本/线路切换
   play/                  ExoBackend / MpvBackend / PlaybackBackend 抽象
+src-legacy/              Android 4.0+ 用的源码树（同包名，MediaPlayer 版播放层）
   Glass.java             液态玻璃材质（AGSL + 回退 CPU 实现）
   UiStyle.java           视觉 Token 引擎（角色 → 字号/字重/颜色）
   Theme.java             四套主题预设与调色
@@ -138,6 +151,9 @@ res/                     图标与资源
 
 - 杜比视界 P5 的硬件修正依赖设备 MediaCodec 是否回传 RPU，部分机型会发绿，建议优先「关闭（Exo 直通）」或「软件修正」
 - ARM32 包不含 libmpv，只能 ExoPlayer 播放；遇到 Exo 解不了的编码就没办法了
+- **legacy 包（Android 4.0+）**：播放器是系统 `MediaPlayer`，只认设备自己能解的封装与编码——实际就是 H.264/AAC 的 mp4。
+  **4K / H.265 片源播不了**（4.x 设备本身也解不动，且 Emby 的转码输出是 HLS，`MediaPlayer` 同样不支持）。
+  弹幕、外挂字幕、后台保活、音轨 / 版本切换在 legacy 包里都不可用；它的定位是让 4.x 老电视能进界面、能浏览、能播兼容片源。
 - 投屏、下载、离线缓存未实现
 
 ## 许可
