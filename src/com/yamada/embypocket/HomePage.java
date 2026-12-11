@@ -598,8 +598,8 @@ final class HomePage extends ScrollView {
             chipRow.setOrientation(LinearLayout.HORIZONTAL);
             chipRow.setPadding(pagePad(),0,pagePad(),gap(8));
             chipScroll.addView(chipRow,new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT));
-            int cardW=Ui.dp(c,tv?244:184);
-            int cardH=Ui.dp(c,tv?140:104);
+            int cardW=Ui.dp(c,tv?196:184);
+            int cardH=Ui.dp(c,tv?110:104);
             int rad=Ui.dp(c,tv?20:16);
             for(int i=0;i<libraryItems.size();i++) {
                 final JSONObject library=libraryItems.get(i);
@@ -701,16 +701,17 @@ final class HomePage extends ScrollView {
         Context c=host.ctx();
         int screen=c.getResources().getDisplayMetrics().widthPixels;
         final boolean tv=LayoutConfig.isTv(c);
-        // 电视上 244dp 的横向大卡能摆下四张多一点，正好提示还能往右翻；
-        // 再宽一点卡片标题就会被底部导航压住。
-        int cardWidth=tv?Ui.dp(c,206)
+        // 128dp 左栏 + 58dp 安全边之后，196dp 卡一行只放得下 3 张；
+        // 放第 4 张会被屏幕右缘切掉一半，违反 TV-OV。
+        final int shown=tv?Math.min(items.size(),3):items.size();
+        int cardWidth=tv?Ui.dp(c,196)
                 :Math.max(Ui.dp(c,160),Math.min(Ui.dp(c,220),Math.round((screen-pagePad()*2)*.56f)));
         // 立体货架要靠左右拖动换卡，遥控器没有这个手势，电视上强制平铺。
         if (!tv&&prefsResumeDepth(c) && Theme.get().style.animations) {
             // 立体货架：中间一张正面全尺寸，左右按距离绕 Y 轴侧立，松手吸附到最近一张。
             ResumeRail rail=new ResumeRail(c);
             List<View> cards=new ArrayList<>();
-            for (int i=0;i<items.size();i++) cards.add(resumeCard(server,items.get(i),cardWidth,rail));
+            for (int i=0;i<shown;i++) cards.add(resumeCard(server,items.get(i),cardWidth,rail));
             rail.setCards(cards,cardWidth);
             return rail;
         }
@@ -722,10 +723,10 @@ final class HomePage extends ScrollView {
         strip.setPadding(pagePad(),0,pagePad(),gap(4));
         sc.addView(strip,new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT));
-        for(int i=0;i<items.size();i++) {
+        for(int i=0;i<shown;i++) {
             View card=resumeCard(server,items.get(i),cardWidth,null);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(cardWidth,LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin=i==items.size()-1?0:cardGap();
+            lp.rightMargin=i==shown-1?0:cardGap();
             strip.addView(card,lp);
         }
         return sc;

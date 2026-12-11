@@ -95,8 +95,8 @@ final class Theme {
         if (ctx != null && LayoutConfig.isTv(ctx)) {
             style.fontScale = 1.30f;
             style.spacingScale = 1.12f;
-            style.pagePadding = 44f;
-            style.cardGap = 18f;
+            style.pagePadding = 58f;
+            style.cardGap = 20f;
             style.cardRadius = 20f;
             // 854x480 的电视上 hero 占八成屏高时，下面第一行标题会被底部导航压住。
             // 按屏幕高度取比例，再夹在合理区间，任何分辨率都留得下一行内容。

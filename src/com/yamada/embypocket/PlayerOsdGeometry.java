@@ -13,9 +13,10 @@ final class PlayerOsdGeometry {
         int usable=Math.max(1,w-left-right);
         boolean wide=w>=h;
         float s=scale(w,h);
-        int button=Math.round(44*s);
+        // 十英尺外「图标 + 文字」要一起塞进一行：大屏给 56 个基准单位，手机维持 44。
+        int button=Math.round((w>=1280?56:44)*s);
         int bottom=Math.min(h-safeBottom,Math.round(h*.957f));
-        int rowY=wide?Math.round(h*.872f):bottom-button;
+        int rowY=bottom-button;
         int captionY=wide?Math.round(h*.683f):rowY-Math.round(82*s);
         int seekY=wide?Math.round(h*.779f):rowY-Math.round(43*s);
         int top=Math.max(safeTop,Math.round(8*s));
@@ -31,8 +32,8 @@ final class PlayerOsdGeometry {
             case LEFT: return new Box(left-Math.round(6*s),Math.round(h*.387f),Math.round(44*s),Math.round(h*(wide?.23f:.16f)));
             case UNLOCK: return new Box(left-Math.round(6*s),Math.round(h*.5f)-button/2,button,button);
             case SPEED: {
-                int width=Math.round(44*s);
-                int height=Math.round(128*s);
+                int width=Math.round((wide?56:44)*s);
+                int height=Math.round((wide?56:128)*s);
                 return new Box(w-right-width,Math.round(h*.5f)-height/2,width,height);
             }
             default: return new Box(0,0,1,1);

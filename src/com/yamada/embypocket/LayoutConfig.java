@@ -38,7 +38,7 @@ final class LayoutConfig {
         float screenDp = dm.heightPixels / Math.max(1f, dm.density);
         // 1080p 电视实测：hero 200dp(400px) + 栏目标题区 90px + 卡片 310px = 800px，
         // 落在底部导航（y≈820）上方，卡片标题不会被压；hero 正文 395px 也刚好放得下。
-        return Math.round(Math.max(196f, Math.min(400f, screenDp * 0.36f)));
+        return Math.round(Math.max(240f, Math.min(420f, screenDp * 0.48f)));
     }
 
     /** 内容最大宽度（px）；手机上不限制。 */

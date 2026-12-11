@@ -147,10 +147,12 @@ final class ServerSwitcher extends FrameLayout {
     private void relayout(boolean ignored){
         if(getWidth()<=0||getHeight()<=0)return;
         ServerSwitcherGeometry.Box b=bounds(expanded);
-        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)material.getLayoutParams();lp.leftMargin=b.left;lp.topMargin=b.top;lp.width=b.width;lp.height=b.height;material.setLayoutParams(lp);
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)material.getLayoutParams();lp.leftMargin=b.left+startInset;lp.topMargin=b.top;lp.width=b.width;lp.height=b.height;material.setLayoutParams(lp);
         menu.setVisibility(expanded?VISIBLE:GONE);menu.setAlpha(1f);arrow.setRotation(expanded?180:0);
         material.setSurfaceRadius(expanded?22:Math.min(Theme.get().style.navRadius,22));material.refresh();
     }
+    private int startInset;
+    void setStartInset(int px){startInset=Math.max(0,px);relayout(false);}
     private ServerSwitcherGeometry.Box bounds(boolean opened){
         int nameWidth=Math.round(title.getPaint().measureText(title.getText().toString()))+dp(36);
         int density=Math.round(getResources().getDisplayMetrics().density*100);
@@ -166,7 +168,7 @@ final class ServerSwitcher extends FrameLayout {
         a.setDuration(Math.round(260/Math.max(.5f,Math.min(2f,Theme.get().style.animationSpeed))));
         a.setInterpolator(new android.view.animation.PathInterpolator(.20f,.80f,.20f,1f));
         a.addUpdateListener(value->{float f=(Float)value.getAnimatedValue();FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)material.getLayoutParams();
-            lp.width=ServerSwitcherGeometry.mix(w,target.width,f);lp.height=ServerSwitcherGeometry.mix(h,target.height,f);lp.leftMargin=target.left;lp.topMargin=target.top;material.setLayoutParams(lp);
+            lp.width=ServerSwitcherGeometry.mix(w,target.width,f);lp.height=ServerSwitcherGeometry.mix(h,target.height,f);lp.leftMargin=target.left+startInset;lp.topMargin=target.top;material.setLayoutParams(lp);
             menu.setAlpha(alpha+((opened?1f:0f)-alpha)*f);arrow.setRotation(rotation+((opened?180f:0f)-rotation)*f);material.refresh();
         });
         a.addListener(new android.animation.AnimatorListenerAdapter(){@Override public void onAnimationEnd(android.animation.Animator animator){if(animation!=a)return;animation=null;relayout(false);

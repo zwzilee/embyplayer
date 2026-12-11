@@ -148,6 +148,7 @@ public class PlayerActivity extends Activity implements PlaybackBackend.Listener
     private android.widget.ImageView cropButton;
     /** MPV 内核下的解码模式徽标：HW / HW+ / SW / Auto。 */
     private TextView hwChip;
+    private android.widget.ImageView backButton;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean dragging;
@@ -159,6 +160,9 @@ public class PlayerActivity extends Activity implements PlaybackBackend.Listener
 
     /** How long the controls stay up after they appear. */
     private static final long CHROME_HIDE_MS = 3000L;
+
+    /** TV 上够不着就用不到：3 秒只够找一个键，电视给 6 秒。 */
+    private long chromeHideMs() { return LayoutConfig.isTv(this) ? 6000L : CHROME_HIDE_MS; }
     private final Runnable hideChrome = () -> setChromeVisible(false);
     private final Runnable progressTick = new Runnable() {
         @Override public void run() {
@@ -502,10 +506,10 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
                 episodeQueue.clear();episodeQueue.addAll(queue);
                 titleView.setText(seriesTitle);captionView.setText(episodeTitle);
                 if(danmaku!=null)danmaku.metadata(seriesTitle,index,seasonNumber,seasonTitle);
-                if(nextChip!=null) nextChip.setAlpha(fNext.isEmpty()?.4f:1f);
+                syncTransportEnabled();
                 if(nextChip!=null) preloadReady = nextItemId.isEmpty() ? false : preloadReady;
                 tintNextChip();
-                if(previousButton!=null) previousButton.setAlpha(fPrevious.isEmpty()?.4f:1f);
+                syncTransportEnabled();
             });
         }, "player-context").start();
     }
@@ -708,6 +712,20 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
     /** Last preload outcome, shown in the player menu so it is never a mystery. */
     private String preloadNote = "未触发";
     private String previousItemId="", previousItemTitle="";
+
+    /** 遥控器不该停在按不出反应的键上：没有上一集 / 下一集直接禁用并淡出。 */
+    private void syncTransportEnabled() {
+        boolean hasPrev = previousItemId != null && !previousItemId.isEmpty();
+        boolean hasNext = nextItemId != null && !nextItemId.isEmpty();
+        if (previousButton != null) {
+            previousButton.setEnabled(hasPrev);
+            previousButton.setAlpha(hasPrev ? 1f : .4f);
+        }
+        if (nextChip != null) {
+            nextChip.setEnabled(hasNext);
+            nextChip.setAlpha(hasNext ? 1f : .4f);
+        }
+    }
     private final List<JSONObject> episodeQueue=new ArrayList<>();
     private final List<float[]> chapterStarts = new ArrayList<>();
     private final List<String> chapterNames = new ArrayList<>();
@@ -735,6 +753,8 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
     }
 
     private View buildSpeedPill() {
+        if (LayoutConfig.isTv(this)) return new View(this);  // TV 上倍速并进底部选项排
+
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.VERTICAL);
         pill.setGravity(Gravity.CENTER);
@@ -755,6 +775,47 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         minus.setOnClickListener(v -> bumpSpeed(-1));
         pill.addView(minus,new LinearLayout.LayoutParams(-1,0,1f));
         return pill;
+    }
+
+    /** TV: 一个可聚焦胶囊打开速度列表；+/- 竖条是触摸屏的快捷方式，遥控器上选不中。 */
+    private View buildTvSpeedPill() {
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.VERTICAL);
+        pill.setGravity(Gravity.CENTER);
+        pill.setFocusable(true);
+        pill.setClickable(true);
+        pill.setContentDescription("播放速度");
+        pill.setBackground(Ui.focusRing(0xCC161A20,0xFFFFFFFF,dp(28),dp(3)));
+        speedPillValue = plainText("1.0×", 18f, false);
+        speedPillValue.setGravity(Gravity.CENTER);
+        pill.addView(speedPillValue, new LinearLayout.LayoutParams(-1, -1));
+        pill.setOnClickListener(v -> pickSpeed());
+        return pill;
+    }
+
+    /** TV 上的倍速键：形状和右边四个一致，确认键直接打开速度列表。 */
+    private View buildTvSpeedOption() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setFocusable(true);
+        box.setClickable(true);
+        box.setContentDescription("播放速度");
+        box.setBackground(Ui.focusRing(0x00000000, 0xFFFFFFFF, dp(12), dp(3)));
+        box.setPadding(dp(4), dp(6), dp(4), dp(6));
+        android.widget.ImageView glyph = icon(PlayerIcons.SPEED, "播放速度", 22);
+        glyph.setFocusable(false);
+        glyph.setClickable(false);
+        box.addView(glyph, new LinearLayout.LayoutParams(-2, dp(24)));
+        speedPillValue = plainText("1.0×", 13f, false);
+        speedPillValue.setTextColor(0xD9FFFFFF);
+        speedPillValue.setGravity(Gravity.CENTER);
+        speedPillValue.setSingleLine(true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.topMargin = dp(2);
+        box.addView(speedPillValue, tlp);
+        box.setOnClickListener(v -> pickSpeed());
+        return box;
     }
 
     /** Pulls the item's Logo image and swaps it in for the text title, silently failing to text. */
@@ -830,15 +891,15 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10),dp(4),dp(6),dp(4));
         bar.setBackground(osdCapsule());
-        android.widget.ImageView back=icon(PlayerIcons.BACK,"返回",22);
-        back.setOnClickListener(v -> finish());
-        bar.addView(back,new LinearLayout.LayoutParams(dp(36),-1));
+        backButton=icon(PlayerIcons.BACK,"返回",22);
+        backButton.setOnClickListener(v -> finish());
+        bar.addView(backButton,new LinearLayout.LayoutParams(dp(36),-1));
         titleView=plainText(title==null?"":title,18f,true);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams titleLp=new LinearLayout.LayoutParams(0,-1,1f);
-        titleLp.leftMargin=dp(12);
+        titleLp.leftMargin=dp(20);
         titleLp.rightMargin=dp(16);
         // The wordmark the server ships for this title sits exactly where the name is drawn;
         // the text stays as the fallback for libraries that have no Logo image.
@@ -847,7 +908,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         titleLogo=new ImageView(this);
         titleLogo.setScaleType(ImageView.ScaleType.FIT_START);
         titleLogo.setVisibility(View.GONE);
-        FrameLayout.LayoutParams logoLp=new FrameLayout.LayoutParams(-2,dp(38),Gravity.START|Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams logoLp=new FrameLayout.LayoutParams(-2,dp(32),Gravity.START|Gravity.CENTER_VERTICAL);
         titleHost.addView(titleLogo,logoLp);
         bar.addView(titleHost,titleLp);
         bufferRateView=plainText("0.0 KB/s",11f,false);
@@ -866,6 +927,21 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         hwChip.setPadding(dp(9), dp(4), dp(9), dp(4));
         hwChip.setBackground(Ui.roundStroke(0x5510141B, dp(99), Math.max(1, Ui.dp(this, 0.7f)), 0x33FFFFFF));
         hwChip.setContentDescription("MPV 解码模式，点按切换");
+        hwChip.setFocusable(true);
+        if (LayoutConfig.isTv(this)) {
+            // 只有可点不能聚焦等于遥控器够不着：给白环，并把热区撑到 48dp 以上。
+            // Ui.focusRing 在这里会画成一块模糊色块（accent 传白时走了另一条路径），
+            // 手拼 state list 只换描边宽度和颜色，底子还是原来的深色胶囊。
+            android.graphics.drawable.StateListDrawable chipBg = new android.graphics.drawable.StateListDrawable();
+            chipBg.addState(new int[]{android.R.attr.state_focused},
+                    Ui.roundStroke(0x5510141B, dp(99), dp(3), 0xFFFFFFFF));
+            chipBg.addState(new int[]{android.R.attr.state_pressed},
+                    Ui.roundStroke(0x5510141B, dp(99), dp(3), 0xFFFFFFFF));
+            chipBg.addState(new int[]{},
+                    Ui.roundStroke(0x5510141B, dp(99), Math.max(1, Ui.dp(this, 0.7f)), 0x33FFFFFF));
+            hwChip.setBackground(chipBg);
+            hwChip.setPadding(dp(16), dp(6), dp(16), dp(6));
+        }
         hwChip.setOnClickListener(v -> cycleHwdec());
         LinearLayout.LayoutParams hwLp = new LinearLayout.LayoutParams(-2, dp(30));
         hwLp.rightMargin = dp(6);
@@ -895,13 +971,15 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         lockButton=icon(PlayerIcons.UNLOCK,"锁定控制",24);
         lockButton.setOnClickListener(v -> setLocked(true));
         rail.addView(lockButton,new LinearLayout.LayoutParams(-1,dp(40)));
+        // 截图和锁定都是给手指的；遥控器上用不到，占着画面左侧只会挡字幕。
+        if (LayoutConfig.isTv(this)) rail.setVisibility(View.GONE);
         return rail;
     }
 
     /** Overlay container fills the viewport; its individual rows have reference anchors. */
     private View buildBottomBar() {
         FrameLayout bar=new FrameLayout(this);
-        captionView=plainText(title==null?"":title,19f,false);
+        captionView=plainText(title==null?"":title,LayoutConfig.isTv(this)?24f:19f,false);
         captionView.setSingleLine(true);
         captionView.setEllipsize(TextUtils.TruncateAt.END);
         captionView.setGravity(Gravity.CENTER_VERTICAL);
@@ -915,11 +993,11 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         seekRow=new LinearLayout(this);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
         clock=new FlipClockView(this);
-        clock.setTextSize(13f);
+        clock.setTextSize(LayoutConfig.isTv(this)?17f:13f);
         clock.setTextColor(Color.WHITE);
         clock.setText("00:00");
         seekRow.addView(clock,new LinearLayout.LayoutParams(-2,-2));
-        durationView=plainText("00:00",13f,false);
+        durationView=plainText("00:00",LayoutConfig.isTv(this)?17f:13f,false);
         durationView.setGravity(Gravity.END);
         durationView.setSingleLine(true);
         durationView.setTypeface(Typeface.create(Typeface.MONOSPACE,Typeface.BOLD));
@@ -958,7 +1036,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
             public void onStopTrackingTouch(SeekBar sb) {
                 long d=effectiveDuration();
                 if(d>0&&backend!=null) seekToReported(d*sb.getProgress()/1000);
-                dragging=false;ui.postDelayed(hideChrome, CHROME_HIDE_MS);
+                dragging=false;ui.postDelayed(hideChrome, chromeHideMs());
             }
         });
         bar.setClipChildren(false);
@@ -976,7 +1054,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         btnPlay.setOnClickListener(v -> togglePlay());
         transportRow.addView(btnPlay,new LinearLayout.LayoutParams(0,-1,1f));
         nextChip=icon(PlayerIcons.NEXT,"下一集",22);
-        nextChip.setAlpha(.4f);
+        syncTransportEnabled();
         nextChip.setOnClickListener(v -> {if(!nextItemId.isEmpty()) playNext();});
 
         transportRow.addView(nextChip,new LinearLayout.LayoutParams(0,-1,1f));
@@ -987,18 +1065,85 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         optionsRow.setPadding(dp(6),0,dp(6),0);
         optionsRow.setBackground(osdCapsule());
         btnDanmaku=icon(PlayerIcons.DANMAKU,"弹幕",22);
-        optionsRow.addView(btnDanmaku,new LinearLayout.LayoutParams(0,-1,1f));
+        optionsRow.addView(labeledIcon(btnDanmaku,"弹幕",null),new LinearLayout.LayoutParams(0,-1,1f));
         btnAudio=icon(PlayerIcons.AUDIO,"音轨",22);
         btnAudio.setOnClickListener(v -> pickAudio());
-        optionsRow.addView(btnAudio,new LinearLayout.LayoutParams(0,-1,1f));
+        optionsRow.addView(labeledIcon(btnAudio,"音轨",null),new LinearLayout.LayoutParams(0,-1,1f));
         btnSub=icon(PlayerIcons.SUBTITLE,"字幕",22);
         btnSub.setOnClickListener(v -> pickSubtitle());
-        optionsRow.addView(btnSub,new LinearLayout.LayoutParams(0,-1,1f));
+        optionsRow.addView(labeledIcon(btnSub,"字幕",null),new LinearLayout.LayoutParams(0,-1,1f));
         android.widget.ImageView queue=icon(PlayerIcons.QUEUE,"选集 / 播放列表",22);
         queue.setOnClickListener(v -> showEpisodeQueue());
-        optionsRow.addView(queue,new LinearLayout.LayoutParams(0,-1,1f));
+        optionsRow.addView(labeledIcon(queue,"选集",null),new LinearLayout.LayoutParams(0,-1,1f));
+        // TV：倍速跟「弹幕 / 音轨 / 字幕 / 选集」并排，右侧那条竖胶囊撤掉。
+        if (LayoutConfig.isTv(this)) optionsRow.addView(buildTvSpeedOption(), new LinearLayout.LayoutParams(0, -1, 1f));
         bar.addView(optionsRow,new FrameLayout.LayoutParams(1,1));
+        if (LayoutConfig.isTv(this)) wireOsdFocus();
         return bar;
+    }
+
+    /**
+     * TV 遥控器的焦点链。默认几何导航在这里是错的：进度条和播放键挤在同一行，
+     * 按右键会先停在进度条上变成快进，底排五个键永远走不到。
+     * 所以进度条退出焦点链，底排自己串成一条，上下都回到播放键。
+     */
+    private void wireOsdFocus() {
+        if (seek != null) seek.setFocusable(false);
+        if (btnPlay != null) btnPlay.setId(View.generateViewId());
+        if (previousButton != null) previousButton.setId(View.generateViewId());
+        if (nextChip != null) nextChip.setId(View.generateViewId());
+        int n = optionsRow == null ? 0 : optionsRow.getChildCount();
+        for (int i = 0; i < n; i++) {
+            View c = optionsRow.getChildAt(i);
+            c.setId(View.generateViewId());
+            if (btnPlay != null) c.setNextFocusUpId(btnPlay.getId());
+        }
+        for (int i = 0; i < n; i++) {
+            View c = optionsRow.getChildAt(i);
+            if (i > 0) c.setNextFocusLeftId(optionsRow.getChildAt(i - 1).getId());
+            if (i < n - 1) c.setNextFocusRightId(optionsRow.getChildAt(i + 1).getId());
+        }
+        if (n > 0) {
+            int first = optionsRow.getChildAt(0).getId();
+            if (previousButton != null) {
+                previousButton.setNextFocusDownId(first);
+                if (btnPlay != null) previousButton.setNextFocusRightId(btnPlay.getId());
+            }
+            if (btnPlay != null) {
+                btnPlay.setNextFocusDownId(first);
+                if (previousButton != null) btnPlay.setNextFocusLeftId(previousButton.getId());
+            }
+            if (nextChip != null) {
+                nextChip.setNextFocusDownId(first);
+                if (btnPlay != null) nextChip.setNextFocusLeftId(btnPlay.getId());
+            }
+        }
+        // 顶栏和底栏之间只有它们自己：中间那两条（标题、进度）都不参与焦点。
+        int top = backButton == null ? 0 : backButton.getId();
+        if (top != 0) {
+            if (previousButton != null) previousButton.setNextFocusUpId(top);
+            if (btnPlay != null) btnPlay.setNextFocusUpId(top);
+            if (nextChip != null) nextChip.setNextFocusUpId(top);
+            for (int i = 0; i < n; i++) optionsRow.getChildAt(i).setNextFocusUpId(top);
+            backButton.setNextFocusDownId(btnPlay == null ? 0 : btnPlay.getId());
+            if (cropButton != null) {
+                cropButton.setId(View.generateViewId());
+                cropButton.setNextFocusDownId(btnPlay == null ? 0 : btnPlay.getId());
+            }
+            // 顶栏从左到右：返回 → 解码徽标（仅 mpv 出现）→ 画幅 → 画中画 → 更多
+            if (hwChip != null) {
+                hwChip.setId(View.generateViewId());
+                backButton.setNextFocusRightId(hwChip.getId());
+                hwChip.setNextFocusLeftId(backButton.getId());
+                if (cropButton != null) {
+                    hwChip.setNextFocusRightId(cropButton.getId());
+                    cropButton.setNextFocusLeftId(hwChip.getId());
+                }
+            } else if (cropButton != null) {
+                backButton.setNextFocusRightId(cropButton.getId());
+                cropButton.setNextFocusLeftId(backButton.getId());
+            }
+        }
     }
 
     private TextView plainText(String label,float size,boolean bold) {
@@ -1131,14 +1276,14 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         place(seekRow,PlayerOsdGeometry.SEEK);
         place(transportRow,PlayerOsdGeometry.TRANSPORT);
         place(optionsRow,PlayerOsdGeometry.OPTIONS);
-        place(leftRail,PlayerOsdGeometry.LEFT);
-        place(speedPill,PlayerOsdGeometry.SPEED);
+        if (!LayoutConfig.isTv(this)) place(leftRail,PlayerOsdGeometry.LEFT);
+        if (!LayoutConfig.isTv(this)) place(speedPill,PlayerOsdGeometry.SPEED);
         place(lockChip,PlayerOsdGeometry.UNLOCK);
         titleView.setTextSize(18f*osdScale);
         if(titleLogo!=null&&titleLogo.getLayoutParams()!=null){titleLogo.getLayoutParams().height=Math.round(dp(38)*osdScale);titleLogo.requestLayout();}
-        captionView.setTextSize(19f*osdScale);
-        clock.setTextSize(13f*osdScale);
-        durationView.setTextSize(13f*osdScale);
+        captionView.setTextSize((LayoutConfig.isTv(this)?24f:19f)*osdScale);
+        clock.setTextSize((LayoutConfig.isTv(this)?17f:13f)*osdScale);
+        durationView.setTextSize((LayoutConfig.isTv(this)?17f:13f)*osdScale);
         speedPillValue.setTextSize(14f*osdScale);
         resizeIcons(chromeTop);resizeIcons(chromeBottom);resizeIcons(leftRail);
         resizeIcons(lockChip);
@@ -1224,10 +1369,10 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         previousItemId = "";
         previousItemTitle = "";
         episodeQueue.clear();
-        if (nextChip != null) nextChip.setAlpha(.4f);
+        syncTransportEnabled();
         preloadReady = false;
         tintNextChip();
-        if (previousButton != null) previousButton.setAlpha(.4f);
+        syncTransportEnabled();
         newReporter();
         startBackend(core);
         loadContext();
@@ -1370,7 +1515,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         configureReferenceWindow();
         root.post(this::layoutReferenceChrome);
         UiStyle.applyTree(root, "player");
-        ui.postDelayed(hideChrome, CHROME_HIDE_MS);
+        ui.postDelayed(hideChrome, chromeHideMs());
     }
 
     private View buildHud() {
@@ -1878,7 +2023,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
                         ui.postDelayed(singleTap, 300);
                     }
                 } else if (chromeVisible) {
-                    ui.postDelayed(hideChrome, CHROME_HIDE_MS);
+                    ui.postDelayed(hideChrome, chromeHideMs());
                 }
                 return true;
             }
@@ -2015,7 +2160,47 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         v.setPadding(0,0,0,0);
         v.setContentDescription(desc);v.setClickable(true);v.setFocusable(true);
         v.setBackgroundColor(Color.TRANSPARENT);
+        // 十英尺外看不见焦点，遥控器就等于失灵：每个可聚焦图标自带一圈白描边。
+        if (LayoutConfig.isTv(this)) {
+            v.setBackground(Ui.focusRing(0x00000000,0xFFFFFFFF,dp(12),dp(3)));
+            // 系统默认高亮会和自绘环叠成两层蓝光，电视上看着像失灵。
+            if (android.os.Build.VERSION.SDK_INT >= 26) v.setDefaultFocusHighlightEnabled(false);
+        }
         return v;
+    }
+
+    /**
+     * 电视十英尺外只靠图标分不清「字幕」和「音轨」，TV 指南要求控件同时给出可读文字。
+     * 图标保持原 ImageView（DanmakuController 还要改它的图），外面套一层竖排容器负责焦点与点击。
+     */
+    private View labeledIcon(android.widget.ImageView glyph, String label, Runnable onClick) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        glyph.setPadding(0, 0, 0, 0);
+        glyph.setFocusable(false);
+        glyph.setClickable(false);
+        box.addView(glyph, new LinearLayout.LayoutParams(-2, dp(LayoutConfig.isTv(this) ? 24 : 24)));
+        TextView text = plainText(label, LayoutConfig.isTv(this) ? 13f : 10f, false);
+        text.setTextColor(0xD9FFFFFF);
+        text.setGravity(Gravity.CENTER);
+        text.setSingleLine(true);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+        tlp.topMargin = dp(2);
+        box.addView(text, tlp);
+        box.setFocusable(true);
+        box.setClickable(true);
+        // TV 上焦点必须看得见：白描边加更大的热区，四个键在十英尺外也能分别点中。
+        if (LayoutConfig.isTv(this)) {
+            box.setBackground(Ui.focusRing(0x00000000, 0xFFFFFFFF, dp(12), dp(3)));
+            box.setPadding(dp(4), dp(6), dp(4), dp(6));
+        }
+        box.setContentDescription(label);
+        box.setOnClickListener(v -> {
+            if (onClick != null) onClick.run();
+            else glyph.performClick();
+        });
+        return box;
     }
 
     private void setPlayIcon(boolean playing) {
@@ -2296,7 +2481,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
             backend.play();
             setPlayIcon(true);
             report(true);
-            ui.postDelayed(hideChrome, CHROME_HIDE_MS);
+            ui.postDelayed(hideChrome, chromeHideMs());
         }
     }
 
@@ -2681,9 +2866,11 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
     }
 
     private void showChrome() {
+        final boolean wasHidden = !chromeVisible;
         setChromeVisible(true);
+        if (wasHidden && btnPlay != null) btnPlay.post(btnPlay::requestFocus);
         ui.removeCallbacks(hideChrome);
-        ui.postDelayed(hideChrome, CHROME_HIDE_MS);
+        ui.postDelayed(hideChrome, chromeHideMs());
     }
 
     private void setChromeVisible(boolean v) {
@@ -2691,7 +2878,7 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
         chromeVisible = v;
         animateChromeEdge(chromeTop, v, -dp(10));
         animateChromeEdge(chromeBottom, v, dp(10));
-        if (leftRail != null) animateChromeEdge(leftRail, v && !locked, 0);
+        if (leftRail != null && !LayoutConfig.isTv(this)) animateChromeEdge(leftRail, v && !locked, 0);
         if (speedPill != null) animateChromeEdge(speedPill, v && !locked, 0);
         if (lockChip != null) lockChip.setVisibility(locked ? View.VISIBLE : View.GONE);
         if (v && backend != null) setPlayIcon(backend.isPlaying());
@@ -2883,7 +3070,13 @@ private static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 
                 nudge(-10); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-                if (!chromeVisible) { showChrome(); return true; }
+                if (!chromeVisible) { togglePlay(); showChrome(); return true; }
+                // 控制条已经显示：焦点在按钮上就交给按钮（点「字幕」要开面板），
+                // 焦点停在播放键或没有任何可点控件时，确认键就是暂停/继续。
+                {
+                    View focused = getCurrentFocus();
+                    if (focused == null || focused == btnPlay) { togglePlay(); return true; }
+                }
                 break;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (backend != null && !chromeVisible) { seekToReported(Math.max(0, backend.positionMs() - 10000)); return true; }

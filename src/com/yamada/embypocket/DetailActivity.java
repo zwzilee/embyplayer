@@ -96,6 +96,7 @@ public class DetailActivity extends Activity {
     }
     private ScrollView scroll;
     private LinearLayout root,toolbar,resources,castSlot,artSlot,similarSlot,episodeSlot;
+    private String tvSimilarTitle;
     private TextView toolbarTitle,favLabel,watchedLabel,followLabel;
     private ImageView favGlyph,watchedGlyph,followGlyph;
 
@@ -263,7 +264,7 @@ public class DetailActivity extends Activity {
         favOn=ud!=null&&ud.optBoolean("IsFavorite");
         // A series flag means "every episode watched" - never show that on the per-episode button.
         playedOn=!"Series".equals(itemType)&&ud!=null&&ud.optBoolean("Played");
-        String name=DetailData.name(j,fallbackName);toolbarTitle.setText(name);
+        String name=DetailData.name(j,fallbackName);toolbarTitle.setText(name);tvSimilarTitle=name;
         boolean tvLayout=LayoutConfig.isTv(this);
         buildHero(j,name);LinearLayout content=column();
         int width=getResources().getDisplayMetrics().widthPixels;
@@ -271,14 +272,16 @@ public class DetailActivity extends Activity {
         int side=Math.max(dp(18),(width-bodyWidth)/2);
         content.setPadding(side,dp(4),side,dp(30));content.setBackgroundColor(pageTone());
         root.addView(content,new LinearLayout.LayoutParams(-1,-2));
-        if(tvLayout){
+        // hero 底部已经渲染过片名；TV 上再补一行同名大标题会让一屏出现两个标题，
+        // 还把播放按钮往下挤。只在 hero 不出标题（无背板、无 logo）时才补。
+        if(tvLayout&&heroBottom<=0){
             TextView bigTitle=text(name,26,true,"detail.title");bigTitle.setSingleLine(true);
             bigTitle.setEllipsize(TextUtils.TruncateAt.END);
             content.addView(bigTitle,marginTop(2));
         }
-        String metaText=DetailData.metadata(j);
+        String metaText=tvLayout?"":DetailData.metadata(j);
         double rating=j==null?0:j.optDouble("CommunityRating",0);
-        if(rating>0&&rating<=10)metaText+=(metaText.isEmpty()?"":"  ·  ")+String.format(Locale.US,"评分 %.1f",rating);
+        if(!tvLayout&&rating>0&&rating<=10)metaText+=(metaText.isEmpty()?"":"  ·  ")+String.format(Locale.US,"评分 %.1f",rating);
         if(!metaText.isEmpty()) {
             TextView meta=text(metaText,13,false,"detail.caption");meta.setTextColor(Ui.TEXT);content.addView(meta);
         }
@@ -299,7 +302,8 @@ public class DetailActivity extends Activity {
             content.addView(horizontal(chips));
         }
         artSlot=column();content.addView(artSlot);fillArt(null);
-        similarSlot=column();content.addView(similarSlot);section(similarSlot,"类似作品","RELATED");similarSlot.addView(note(j==null?"加载中…":"正在向服务器获取关联作品…"));
+        similarSlot=column();content.addView(similarSlot);
+        section(similarSlot,similarHeading(),LayoutConfig.isTv(this)?"":"RELATED");similarSlot.addView(note(j==null?"加载中…":"正在向服务器获取关联作品…"));
         buildLinks(content,j);UiStyle.applyTree(stage,"detail");
         // UiStyle re-skins text and button views, which drops a background set earlier; the
         // glass is therefore applied last, once the theme pass is done.
@@ -379,7 +383,7 @@ public class DetailActivity extends Activity {
         int h=getResources().getDisplayMetrics().heightPixels;
         heroBottom=DetailLayout.heroHeight(w,h,Math.max(safeTop,Ui.statusBar(this)));
         // TV: shorter hero so the big title, the play button and the episode rail all fit above the fold.
-        if(LayoutConfig.isTv(this))heroBottom=Math.max(dp(150),Math.round(h*0.40f));
+        if(LayoutConfig.isTv(this))heroBottom=Math.round(h*0.88f);
         // FadeImageView melts the artwork away at its bottom edge: whatever sits behind the
         // hero is what the user sees there, so it has to be the wallpaper, not a black plate.
         FrameLayout hero=new FrameLayout(this);hero.setBackgroundColor(pageTone());
@@ -398,9 +402,23 @@ public class DetailActivity extends Activity {
         JSONObject cover=null;
         for(JSONObject art:DetailData.artwork(j))if("Backdrop".equals(art.optString("Type"))){cover=art;break;}
         if(cover==null)cover=DetailData.hero(j);
-        loadImage(cover,picture,Math.min(1600,Math.max(w,720)),null);
+        final JSONObject heroCover=cover;
+        if (j != null) android.util.Log.i("BPDETAIL","hero name="+name+" cover="+(heroCover==null?"null":heroCover.toString()));
+        loadImage(heroCover,picture,Math.min(1600,Math.max(w,720)),new ImgLoader.Cb(){
+            public void ok(android.graphics.Bitmap bitmap){android.util.Log.i("BPDETAIL","hero bitmap ok "+bitmap.getWidth()+"x"+bitmap.getHeight());}
+            public void fail(){android.util.Log.w("BPDETAIL","hero bitmap FAILED cover="+String.valueOf(heroCover));}
+        });
         View tone=new View(this);tone.setBackground(detailScrim());
         hero.addView(tone,new FrameLayout.LayoutParams(-1,-1));UiStyle.protect(tone);
+        if (LayoutConfig.isTv(this)) {
+            // 左黑右透：主视觉给右侧的剧照，左半边留给文字。
+            View leftScrim = new View(this);
+            leftScrim.setBackground(new android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xF2000000, 0xC8000000, 0x66000000, 0x00000000}));
+            hero.addView(leftScrim, new FrameLayout.LayoutParams(-1, -1));
+            UiStyle.protect(leftScrim);
+        }
         // Same trailer treatment as the home carousel, matched to THIS item. The player adds
         // its own surface at the top of the stack and is pushed behind the text afterwards.
         // render() can run more than once; without this the previous player keeps its audio
@@ -426,12 +444,18 @@ public class DetailActivity extends Activity {
         LinearLayout titleBox=column();FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         int heroSide=Math.max(dp(18),(w-Math.min(DetailLayout.bodyWidth(w),LayoutConfig.contentMaxWidth(this)))/2);
         tp.leftMargin=heroSide;tp.rightMargin=heroSide;tp.bottomMargin=dp(16);
+        // TV：整块文字从顶部往下排，标题在下、按钮在最下面，跟 featured carousel 的内容块一致。
+        if (LayoutConfig.isTv(this)) {
+            tp.gravity = Gravity.TOP;
+            tp.topMargin = dp(76);
+            tp.rightMargin = Math.round(w * 0.44f);
+        }
         hero.addView(titleBox,tp);
         JSONObject logo=DetailData.logo(j);
         ImageView wordmark=new ImageView(this);wordmark.setScaleType(ImageView.ScaleType.FIT_START);
         wordmark.setVisibility(View.GONE);
-        titleBox.addView(wordmark,new LinearLayout.LayoutParams(Math.min(DetailLayout.logoWidth(w),dp(290)),Math.min(DetailLayout.logoHeight(w,h),dp(82))));
-        TextView title=text(name,25,true,"detail.title");title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
+        titleBox.addView(wordmark,new LinearLayout.LayoutParams(Math.min(DetailLayout.logoWidth(w),dp(LayoutConfig.isTv(this)?420:290)),Math.min(DetailLayout.logoHeight(w,h),dp(82))));
+        TextView title=text(name,LayoutConfig.isTv(this)?34:25,true,"detail.title");title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
         titleBox.addView(title,marginTop(8));
         if(logo!=null){
             heroLogoWidth=Math.min(900,DetailLayout.logoWidth(w));
@@ -445,6 +469,103 @@ public class DetailActivity extends Activity {
             public void ok(android.graphics.Bitmap b){wordmark.setVisibility(View.VISIBLE);title.setVisibility(View.GONE);}
             public void fail(){wordmark.setVisibility(View.GONE);title.setVisibility(View.VISIBLE);}
         });
+        if (LayoutConfig.isTv(this)) buildTvHeroInfo(titleBox, j, name);
+    }
+
+    /**
+     * 电视信息页的主内容块：元信息一行、简介三行、演员与类型两行、按钮一排。
+     * 布局照 Google TV 的 featured carousel 内容块（标题 / 说明 / 按钮），
+     * 背景图加纱罩保证文字读得清。
+     */
+    private void buildTvHeroInfo(LinearLayout box, JSONObject j, String name) {
+        String meta = DetailData.metadata(j);
+        double rating = j == null ? 0 : j.optDouble("CommunityRating", 0);
+        if (rating > 0 && rating <= 10) {
+            meta += (meta.isEmpty() ? "" : "  ·  ") + String.format(Locale.US, "评分 %.1f", rating);
+        }
+        if (!meta.isEmpty()) {
+            TextView m = text(meta, 15, false, "detail.caption");
+            m.setTextColor(0xFFC3CBD8);
+            box.addView(m, marginTop(10));
+        }
+        String ov = j == null ? "" : j.optString("Overview", "").trim();
+        if (!ov.isEmpty() && !"null".equalsIgnoreCase(ov)) {
+            TextView o = text(ov, 16, false, "detail.body");
+            o.setTextColor(0xFFDCE2EA);
+            o.setMaxLines(3);
+            o.setEllipsize(TextUtils.TruncateAt.END);
+            o.setLineSpacing(dp(3), 1.12f);
+            box.addView(o, marginTop(14));
+        }
+        android.util.Log.w("BPDETAIL", "people=" + DetailData.people(j).size()
+                + " raw=" + (j == null || j.optJSONArray("People") == null ? -1 : j.optJSONArray("People").length())
+                + " keys=" + (j == null ? "null" : j.toString().substring(0, Math.min(160, j.toString().length()))));
+        List<JSONObject> people = DetailData.people(j);
+        if (!people.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Math.min(4, people.size()); i++) {
+                if (i > 0) sb.append("、");
+                sb.append(people.get(i).optString("Name", ""));
+            }
+            box.addView(kvRow("演员", sb.toString()), marginTop(14));
+        }
+        List<String> genres = DetailData.genres(j);
+        if (!genres.isEmpty()) box.addView(kvRow("类型", TextUtils.join(" / ", genres)), marginTop(6));
+
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout play = row();
+        play.setGravity(Gravity.CENTER);
+        play.setPadding(dp(22), dp(12), dp(22), dp(12));
+        int ink = contrast(Ui.ACCENT);
+        play.setBackground(detailRipple(Ui.ACCENT, ink, 99));
+        UiStyle.protect(play);
+        ImageView glyph = new ImageView(this);
+        glyph.setImageDrawable(new PlayerIcons(this, PlayerIcons.PLAY, ink, 1.7f, 22));
+        play.addView(glyph, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        playLabel = text("播放", 16, true, "detail.body");
+        playLabel.setTypeface(UiStyle.typeface(this, true));
+        playLabel.setTextColor(ink);
+        playLabel.setGravity(Gravity.CENTER);
+        playLabel.setMaxLines(1);
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
+        labelLp.leftMargin = dp(8);
+        play.addView(playLabel, labelLp);
+        playButton = play;
+        play.setMinimumHeight(dp(52));
+        play.setFocusable(true);
+        play.setOnClickListener(v -> startDetailPlayback(name, false));
+        head.addView(play, new LinearLayout.LayoutParams(dp(200), -2));
+
+        LinearLayout fav = detailShortcut("收藏", new DetailIcons(DetailIcons.HEART, Ui.TEXT), this::toggleFav);
+        favGlyph = shortcutGlyph(fav);
+        favLabel = (TextView) fav.getChildAt(1);
+        LinearLayout watched = detailShortcut("已观看", new DetailIcons(DetailIcons.CHECK, Ui.TEXT), this::togglePlayed);
+        watchedGlyph = shortcutGlyph(watched);
+        watchedLabel = (TextView) watched.getChildAt(1);
+        LinearLayout audio = detailShortcut("音轨", new PlayerIcons(this, PlayerIcons.AUDIO, Ui.TEXT, 1.75f, 20), this::showAudio);
+        for (LinearLayout a : new LinearLayout[]{fav, watched, audio}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(112), -2);
+            lp.leftMargin = dp(10);
+            head.addView(a, lp);
+        }
+        box.addView(head, marginTop(20));
+    }
+
+    /** 标签 + 值的一行，比如「演员  张三、李四」。 */
+    private LinearLayout kvRow(String key, String value) {
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        TextView k = text(key, 13, false, "detail.caption");
+        k.setTextColor(0xFF8C97A8);
+        k.setMinWidth(dp(52));
+        r.addView(k);
+        TextView v = text(value, 14, false, "detail.body");
+        v.setTextColor(0xFFE6EAF1);
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        r.addView(v, new LinearLayout.LayoutParams(0, -2, 1f));
+        return r;
     }
     /**
      * Top-to-bottom scrim. The last stops return to fully transparent so the artwork melts
@@ -463,6 +584,7 @@ public class DetailActivity extends Activity {
         return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,colors);
     }
     private void buildPlayback(LinearLayout content,String name) {
+        if (LayoutConfig.isTv(this)) { updateToggles(); updatePlayLabel(); return; }
         buildPreselectCard(content);
 
         LinearLayout head=row();head.setGravity(Gravity.CENTER_VERTICAL);
@@ -477,7 +599,10 @@ public class DetailActivity extends Activity {
         LinearLayout.LayoutParams labelLp=new LinearLayout.LayoutParams(-2,-2);labelLp.leftMargin=dp(8);play.addView(playLabel,labelLp);
         playButton=play;play.setMinimumHeight(dp(48));play.setFocusable(true);
         play.setOnClickListener(v->startDetailPlayback(name,false));
-        head.addView(play,new LinearLayout.LayoutParams(0,-2,1f));
+        // TV 上播放条不该拉通整行：240dp 的一个胶囊和下面四个功能按钮节奏一致，
+        // 通栏的大色块在电视上更像手机版被拉伸了。
+        head.addView(play,new LinearLayout.LayoutParams(LayoutConfig.isTv(this)?dp(240):0,-2,
+                LayoutConfig.isTv(this)?0f:1f));
 
         content.addView(head,marginTop(16));
 
@@ -498,6 +623,11 @@ public class DetailActivity extends Activity {
         followGlyph=shortcutGlyph(follow);followLabel=(TextView)follow.getChildAt(1);
         for(LinearLayout action:new LinearLayout[]{fav,follow,watched,audio})actions.addView(action,new LinearLayout.LayoutParams(0,-2,1));
         content.addView(actions,marginTop(14));updateToggles();updatePlayLabel();
+        // 电视上详情页必须有初始焦点，否则整页焦点落在 ScrollView 上，遥控器按确认毫无反应。
+        if (LayoutConfig.isTv(this) && playButton != null) {
+            // 后面还有剧集区会抢焦点，延后一点等整页搭完再落焦点。
+            playButton.postDelayed(playButton::requestFocus,900);
+        }
     }
 
     // ------------------------------------------------ 播放前预选（版本 / 音轨）
@@ -1004,6 +1134,7 @@ public class DetailActivity extends Activity {
         Playback.start(this,route,targetId,mediaName,resume,sourceId,audioIndex);
     }
     private void buildOverview(LinearLayout content,JSONObject j) {
+        if (LayoutConfig.isTv(this)) return;
         String overview=j==null?"":j.optString("Overview","").trim();if(overview.isEmpty())return;
         boolean tvBody=LayoutConfig.isTv(this);
         TextView o=text(overview,tvBody?15:14,false,"detail.body");o.setTextColor(Ui.TEXT);o.setLineSpacing(dp(1),1.08f);
@@ -1335,8 +1466,8 @@ public class DetailActivity extends Activity {
                 public void ok(android.graphics.Bitmap bitmap){if(active(token))portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);}
                 public void fail(){if(active(token))showPortraitFallback(portrait);}
             });
-            TextView name=text(person.optString("Name",""),12,true,"detail.body");name.setMaxLines(2);name.setGravity(Gravity.CENTER);name.setEllipsize(TextUtils.TruncateAt.END);cell.addView(name,marginTop(8));
-            String role=person.optString("Role","");if(!role.isEmpty()){TextView r=text(role,11,false,"detail.caption");r.setMaxLines(2);r.setGravity(Gravity.CENTER);r.setTextColor(Ui.TEXT);cell.addView(r,marginTop(3));}
+            TextView name=text(person.optString("Name",""),12,true,"detail.body");name.setMaxLines(LayoutConfig.isTv(this)?1:2);name.setGravity(Gravity.CENTER);name.setEllipsize(TextUtils.TruncateAt.END);cell.addView(name,marginTop(8));
+            String role=person.optString("Role","");if(!role.isEmpty()){TextView r=text(role,11,false,"detail.caption");r.setMaxLines(LayoutConfig.isTv(this)?1:2);r.setEllipsize(TextUtils.TruncateAt.END);r.setGravity(Gravity.CENTER);r.setTextColor(Ui.TEXT);cell.addView(r,marginTop(3));}
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(90),-2);if(rail.getChildCount()>0)cp.leftMargin=dp(14);rail.addView(cell,cp);
             cell.setOnClickListener(v->glassDialog().setTitle(person.optString("Name","")).setMessage(roleText(person)).setPositiveButton("关闭",null).show());
         }
@@ -1384,8 +1515,16 @@ public class DetailActivity extends Activity {
         UiStyle.materialButton(prev);UiStyle.materialButton(next);nav.addView(prev,new LinearLayout.LayoutParams(0,-2,1));nav.addView(next,new LinearLayout.LayoutParams(0,-2,1));box.addView(nav);paint.run();
         glassDialog().setTitle("艺术图").setView(box).setPositiveButton("关闭",null).show();
     }
+    private String similarHeading() {
+        if (LayoutConfig.isTv(this) && tvSimilarTitle != null && !tvSimilarTitle.isEmpty()) {
+            String t = tvSimilarTitle.length() > 22 ? tvSimilarTitle.substring(0, 22) : tvSimilarTitle;
+            return "More like " + t;
+        }
+        return "类似作品";
+    }
+
     private void fillSimilar(JSONObject response) {
-        similarSlot.removeAllViews();section(similarSlot,"类似作品","RELATED");
+        similarSlot.removeAllViews();section(similarSlot,similarHeading(),LayoutConfig.isTv(this)?"":"RELATED");
         JSONObject payload=response!=null&&response.optBoolean("ok")?response.optJSONObject("json"):null;
         JSONArray all=payload==null?null:payload.optJSONArray("Items");List<JSONObject> list=new ArrayList<>();
         if(all!=null)for(int i=0;i<all.length();i++){JSONObject it=all.optJSONObject(i);if(it!=null&&!it.optString("Id","").isEmpty()&&!itemId.equals(it.optString("Id")))list.add(it);}

@@ -194,6 +194,10 @@ public class HeroPager extends FrameLayout {
         ws.setUseWideViewPort(true);
         web.setBackgroundColor(0xFF000000);
         web.setVisibility(GONE);
+        // 预告片 WebView 只是展示层：可聚焦会让它与左侧导航形成双焦点。
+        web.setFocusable(false);
+        web.setFocusableInTouchMode(false);
+        web.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         addView(web, 0, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
         trailerWeb = web;
     }

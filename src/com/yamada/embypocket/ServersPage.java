@@ -74,6 +74,8 @@ final class ServersPage extends ScrollView {
     private View menuAnchor;
     private boolean released;
     private FrameLayout editorOverlay;
+    /** 编辑浮层里挂着的扫码服务，关浮层时按这个 tag 取出来停掉。 */
+    private static final int SCAN_TAG = "server.scan".hashCode();
     private long statsGeneration;
     /** Long press lifts one card; dragging it past others reorders the list. */
     private boolean dragging;
@@ -912,7 +914,16 @@ final class ServersPage extends ScrollView {
         page.setPadding(pad, Ui.statusBar(ctx) + Ui.dp(ctx, 12), pad, Ui.dp(ctx, 32));
         ScrollView scroll=new ScrollView(ctx);scroll.setFillViewport(false);scroll.setClipToPadding(false);
         scroll.addView(page,new FrameLayout.LayoutParams(-1,-2));
-        overlay.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        final LinearLayout split;
+        if(existing==null){
+            // 添加模式：左边常驻二维码，右边表单；手机每改一个字段就同步到右边。
+            split=new LinearLayout(ctx);split.setOrientation(LinearLayout.HORIZONTAL);
+            split.addView(scroll,new LinearLayout.LayoutParams(0,-1,1));
+            overlay.addView(split,new FrameLayout.LayoutParams(-1,-1));
+        }else{
+            split=null;
+            overlay.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        }
         LinearLayout heading=new LinearLayout(ctx);heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=new TextView(ctx);title.setText(existing==null?"添加服务器":"编辑服务器");
         title.setTextColor(Ui.TEXT);title.setTextSize(24);title.setTypeface(UiStyle.typeface(ctx,true));
@@ -1011,6 +1022,31 @@ final class ServersPage extends ScrollView {
         final TextView localSave=editorAction("仅保存到本机",null);
         LinearLayout.LayoutParams localLp=new LinearLayout.LayoutParams(-1,Ui.dp(ctx,48));localLp.topMargin=Ui.dp(ctx,10);page.addView(localSave,localLp);
         localSave.setVisibility(View.GONE);
+        if(split!=null){
+            final SetupServer scan=new SetupServer(new SetupServer.Listener(){
+                @Override public void onSubmitted(final String address,final String username,final String password){
+                    post(()->{
+                        if(address!=null&&!address.isEmpty())fUrl.setText(address);
+                        if(username!=null&&!username.isEmpty())fUser.setText(username);
+                        fPass.setText(password==null?"":password);
+                        save.performClick();
+                    });
+                }
+                @Override public void onField(final String key,final String value){
+                    post(()->{
+                        if("name".equals(key))fName.setText(value);
+                        else if("url".equals(key))fUrl.setText(value);
+                        else if("port".equals(key))fPort.setText(value);
+                        else if("path".equals(key))fPath.setText(value);
+                        else if("user".equals(key))fUser.setText(value);
+                        else if("pass".equals(key))fPass.setText(value);
+                    });
+                }
+            });
+            scan.start();
+            split.addView(buildScanColumn(scan),0,new LinearLayout.LayoutParams(Ui.dp(ctx,368),-1));
+            overlay.setTag(SCAN_TAG,scan);
+        }
         save.setOnClickListener(v->{
             String user=fUser.getText().toString().trim();
             // 有些分享文本只给密码、不给用户名：允许留空先保存，登录时再补。
@@ -1121,7 +1157,15 @@ final class ServersPage extends ScrollView {
             if(kind==0){path.moveTo(12,5);path.lineTo(12,19);path.moveTo(5,12);path.lineTo(19,12);}
             else if(kind==1){path.addArc(4,4,20,20,40,280);path.moveTo(19,4);path.lineTo(19,9);path.lineTo(14,9);}
             else if(kind==2){path.moveTo(15,5);path.lineTo(8,12);path.lineTo(15,19);}
-            else {path.addRoundRect(6,5,20,21,2,2,android.graphics.Path.Direction.CW);path.moveTo(15,5);path.lineTo(15,3);path.lineTo(3,3);path.lineTo(3,17);}
+            else if(kind==3){path.addRoundRect(6,5,20,21,2,2,android.graphics.Path.Direction.CW);path.moveTo(15,5);path.lineTo(15,3);path.lineTo(3,3);path.lineTo(3,17);}
+            else {
+                // 扫码：三个定位角 + 中心方块
+                path.moveTo(4,9);path.lineTo(4,4);path.lineTo(9,4);
+                path.moveTo(15,4);path.lineTo(20,4);path.lineTo(20,9);
+                path.moveTo(4,15);path.lineTo(4,20);path.lineTo(9,20);
+                path.moveTo(20,15);path.lineTo(20,20);path.lineTo(15,20);
+                path.addRect(10,10,14,14,android.graphics.Path.Direction.CW);
+            }
         }
         public void draw(Canvas canvas){int save=canvas.save();canvas.translate(getBounds().left,getBounds().top);canvas.scale(getBounds().width()/24f,getBounds().height()/24f);canvas.drawPath(path,paint);canvas.restoreToCount(save);}
         public void setAlpha(int a){paint.setAlpha(a);invalidateSelf();}
@@ -1187,8 +1231,65 @@ final class ServersPage extends ScrollView {
         }
     }
 
+    /** 添加服务器页左栏：二维码 + 地址 + 状态。 */
+    private View buildScanColumn(SetupServer scan) {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(Ui.dp(ctx, 24), Ui.statusBar(ctx) + Ui.dp(ctx, 26), Ui.dp(ctx, 24), Ui.dp(ctx, 24));
+
+        TextView title = new TextView(ctx);
+        title.setText("手机扫码配置");
+        title.setTextColor(Ui.TEXT);
+        title.setTextSize(20);
+        title.setTypeface(UiStyle.typeface(ctx, true));
+        title.setGravity(Gravity.CENTER);
+        col.addView(title, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView sub = new TextView(ctx);
+        sub.setText("连同一个 Wi-Fi 扫下面这个码\n边填边同步到右边");
+        sub.setTextColor(Ui.TEXT_MUTE);
+        sub.setTextSize(12);
+        sub.setGravity(Gravity.CENTER);
+        sub.setLineSpacing(0, 1.35f);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
+        subLp.topMargin = Ui.dp(ctx, 8);
+        col.addView(sub, subLp);
+
+        ImageView qr = new ImageView(ctx);
+        int qs = Ui.dp(ctx, 288);
+        qr.setImageBitmap(QrCode.encode(scan.address(), qs));
+        qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(qs, qs);
+        qrLp.topMargin = Ui.dp(ctx, 16);
+        col.addView(qr, qrLp);
+
+        TextView addr = new TextView(ctx);
+        addr.setText(scan.address());
+        addr.setTextColor(0xFFE8B04B);
+        addr.setTextSize(12);
+        addr.setTypeface(Typeface.MONOSPACE);
+        addr.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams addrLp = new LinearLayout.LayoutParams(-1, -2);
+        addrLp.topMargin = Ui.dp(ctx, 12);
+        col.addView(addr, addrLp);
+
+        TextView state = new TextView(ctx);
+        state.setText(scan.port() > 0 ? "等服务连接 · 手机还没打开" : "启动失败：" + scan.lastError());
+        state.setTextColor(Ui.TEXT_MUTE);
+        state.setTextSize(11);
+        state.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams stateLp = new LinearLayout.LayoutParams(-1, -2);
+        stateLp.topMargin = Ui.dp(ctx, 8);
+        col.addView(state, stateLp);
+        return col;
+    }
+
     private void close(View overlay) {
         if(editorOverlay==overlay)editorOverlay=null;
+        Object scan=overlay.getTag(SCAN_TAG);
+        if(scan instanceof SetupServer)((SetupServer)scan).stop();
+        overlay.setTag(SCAN_TAG,null);
         overlay.setTag(Boolean.FALSE);
         android.view.inputmethod.InputMethodManager ime=(android.view.inputmethod.InputMethodManager)ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
         if(ime!=null&&overlay.getWindowToken()!=null)ime.hideSoftInputFromWindow(overlay.getWindowToken(),0);

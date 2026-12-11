@@ -65,6 +65,8 @@ public class MainActivity extends android.app.Activity
     private FrameLayout bgLayer;
     private int topInsetPx = 0;
     private int navInsetPx = 0;
+    private TvNavRail tvRail;
+    private int tvRailWidthPx;
     private int leftInsetPx, rightInsetPx, navOccupiedBottom, navAllowedCount;
     private String current = TAB_HOME;
 
@@ -280,6 +282,18 @@ public class MainActivity extends android.app.Activity
         glassBar.addView(tabBar, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         shell.addView(glassBar, tlp);
+        if (LayoutConfig.isTv(this)) {
+            glassBar.setVisibility(View.GONE);
+            tvRailWidthPx = Ui.dp(this, TvNavRail.WIDTH_DP);
+            tvRail = new TvNavRail(this, new TvNavRail.Host() {
+                public String tvCurrent() { return current == null ? TAB_HOME : current; }
+                public String tvLabel(int index) { return navLabel(index); }
+                public void tvPick(String id) { onNavClick(id); }
+                public void tvSearch() { openSearch(); }
+            });
+            shell.addView(tvRail, new FrameLayout.LayoutParams(tvRailWidthPx,
+                    FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START));
+        }
 
         for (int i = 0; i < TAB_IDS.length; i++) buildTab(i);
         ((NavBubbleStrip)tabBar).bind(new NavBubbleStrip.Selection(){
@@ -450,6 +464,7 @@ public class MainActivity extends android.app.Activity
     }
 
     private void refreshNavigation(boolean animateSelection) {
+        if (tvRail != null) { tvRail.sync(); applyNavigationGeometry(); return; }
         if (glassBar == null || tabButtons.size() != TAB_IDS.length) return;
         StyleTokens s = Theme.get().style;
         String[] order = navOrder(s.navOrder);
@@ -495,12 +510,12 @@ public class MainActivity extends android.app.Activity
         paintTabs(animateSelection);
     }
 
-    private boolean compactNav() { return navCollapsed && !navAnimating; }
+    private boolean compactNav() { return tvRail == null && navCollapsed && !navAnimating; }
 
     private void onNavClick(String tab) {
         if (searchPanel != null) return;
         int index = tabIndex(tab), direction = 1;
-        if (TAB_HOME.equals(tab)) {
+        if (TAB_HOME.equals(tab) && tvRail == null) {
             if (!TAB_HOME.equals(current)) {
                 show(TAB_HOME);
             } else {
@@ -614,6 +629,21 @@ public class MainActivity extends android.app.Activity
     /** Only layout at a drawer endpoint or when the theme/window geometry changes. */
     private void applyNavigationGeometry() {
         if (glassBar == null || searchButton == null) return;
+        if (tvRail != null) {
+            navOccupiedBottom = 0;
+            int tSize = Ui.dp(this, 44);
+            int tTop = topInsetPx + Ui.dp(this, 12);
+            int tEnd = rightInsetPx + Ui.dp(this, 18);
+            FrameLayout.LayoutParams tlp = (FrameLayout.LayoutParams) searchButton.getLayoutParams();
+            if (tlp.width != tSize || tlp.height != tSize || tlp.topMargin != tTop
+                    || tlp.getMarginEnd() != tEnd) {
+                tlp.width = tSize; tlp.height = tSize;
+                tlp.gravity = Gravity.TOP | Gravity.END;
+                tlp.topMargin = tTop; tlp.setMarginEnd(tEnd);
+                searchButton.setLayoutParams(tlp);
+            }
+            return;
+        }
         StyleTokens s = Theme.get().style;
         boolean full = "full".equals(s.navStyle);
         boolean rtl = shellRef.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
@@ -711,6 +741,7 @@ public class MainActivity extends android.app.Activity
         if (pageHost == null || glassBar == null) return;
         applyNavigationGeometry();
         if(serverSwitcher!=null)serverSwitcher.setInsets(topInsetPx,navInsetPx);
+        if(serverSwitcher!=null&&tvRail!=null)serverSwitcher.setStartInset(tvRailWidthPx);
         if (searchPanel != null)
             searchPanel.setInsets(topInsetPx, searchNavInsetPx, leftInsetPx, rightInsetPx, searchImeBottomPx);
         if (pageHost.getChildCount() > 0) {
@@ -720,8 +751,9 @@ public class MainActivity extends android.app.Activity
             // the card was showing wallpaper and reading as a dead band.
             if(page instanceof WatchPage){((WatchPage)page).setBottomClearance(bottom);bottom=0;}
             int top = page instanceof HomePage ? 0 : topInsetPx;
-            if (page.getPaddingTop() != top || page.getPaddingBottom() != bottom)
-                page.setPadding(0, top, 0, bottom);
+            if (page.getPaddingTop() != top || page.getPaddingBottom() != bottom
+                    || page.getPaddingLeft() != tvRailWidthPx)
+                page.setPadding(tvRailWidthPx, top, 0, bottom);
             if(page instanceof HomePage)((HomePage)page).setHeaderInsets(topInsetPx,navInsetPx);
             if (page instanceof android.widget.ScrollView)
                 ((android.widget.ScrollView) page).setClipToPadding(true);
@@ -868,6 +900,8 @@ public class MainActivity extends android.app.Activity
         if(TAB_SETTINGS.equals(current)&&settingsPage!=null&&settingsPage.back())return;
         if(TAB_SERVERS.equals(current)&&serversPage!=null&&serversPage.back())return;
         if (!TAB_HOME.equals(current)) { show(TAB_HOME); return; }
+        // 官方导航指南：从内容区返回应先激活左侧导航、焦点落在当前项。
+        if (!focusInRail() && activeTabButton() != null) { activeTabButton().requestFocus(); return; }
         super.onBackPressed();
     }
 
@@ -944,12 +978,50 @@ public class MainActivity extends android.app.Activity
         anchor.post(this::restoreFocus);
     }
 
+    /** 官方指南：启动后立刻让可操作项获得焦点 —— TV 上就是左侧导航的当前页。 */
     private void restoreFocus() {
         if (searchPanel != null && searchPanel.isOpen()) return;
-        View target = firstClickable(pageHost);
+        View target = activeTabButton();
+        if (target == null) target = firstClickable(pageHost);
         if (target == null && searchButton != null && searchButton.isShown()) target = searchButton;
         if (target == null) target = firstClickable(tabBar);
         if (target != null && !target.isFocused()) target.requestFocus();
+    }
+
+    private View activeTabButton() {
+        if (tvRail != null) {
+            View row = tvRail.rowFor(current);
+            if (row != null) return row;
+        }
+        int i = tabIndex(current);
+        if (i < 0 || i >= tabButtons.size()) return null;
+        View v = tabButtons.get(i);
+        // 布局完成前 isShown() 还是 false，这里只按 visibility 判断，靠 onWindowFocusChanged 兜底。
+        return v != null && v.getVisibility() == View.VISIBLE ? v : null;
+    }
+
+    private boolean startupFocusDone;
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus || startupFocusDone) return;
+        startupFocusDone = true;
+        View t = activeTabButton();
+        if (t == null) return;
+        t.post(() -> { if (!focusInRail()) t.requestFocus(); });
+    }
+
+    /** 焦点当前是否停在左侧导航里。 */
+    private boolean focusInRail() {
+        if (tvRail == null) return false;
+        View f = getWindow().getDecorView().findFocus();
+        while (f != null) {
+            if (f == tvRail) return true;
+            android.view.ViewParent p = f.getParent();
+            f = p instanceof View ? (View) p : null;
+        }
+        return false;
     }
 
     /** Containers such as ScrollView take focus but swallow the D-pad, so only real targets count. */
