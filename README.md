@@ -8,6 +8,8 @@ Emby 播放客户端的 Android TV / 电视盒子适配版。纯 Java（无 Kotl
 
 ## 下载
 
+当前版本 **2.93.7**（arm64 / arm32 / legacy 三个包同版本）。
+
 | 安装包 | 架构 | 大小 | 播放内核 | 适合 |
 | --- | --- | --- | --- | --- |
 | `BP-PLAYER-<版本>-arm64.apk` | ARM64（arm64-v8a） | ≈59 MB | ExoPlayer + libmpv | 主流电视盒子、智能电视、电视棒 |
