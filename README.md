@@ -73,7 +73,7 @@ Emby 播放客户端的 Android TV / 电视盒子适配版。纯 Java（无 Kotl
 # 1. 生成自己的签名（不要复用别人的 keystore）
 keytool -genkeypair -keystore keystore/my.jks -alias mykey \
         -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass 你的密码 -keypass 你的密码 {{PASSWORD_ulrkmrms}} "CN=BP Player"
+        -storepass 你的密码 -keypass 你的密码 -dname "CN=BP Player"
 
 # 2. 构建 ARM64
 ANDROID_HOME=/path/to/android-sdk \
